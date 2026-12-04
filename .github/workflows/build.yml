@@ -26,11 +26,10 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
+      # 托管 runner 自带 SDK 与 sdkmanager，setup-android@v3 会因已移除的 "tools" 包失败。
       - name: Install SDK 37.2
         run: |
+          sdkmanager --version
           yes | sdkmanager --licenses > /dev/null || true
           sdkmanager --install "platforms;android-37.2" "build-tools;37.0.0" \
             || sdkmanager --channel=3 --install "platforms;android-37.2" "build-tools;37.0.0"
