@@ -21,14 +21,18 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
 
-      # 托管 runner 自带 SDK 与 sdkmanager，setup-android@v3 会因已移除的 "tools" 包失败。
+      # 托管 runner 自带 SDK，但 cmdline-tools 不在 PATH 中，这里显式定位。
       - name: Install SDK 37.2
         run: |
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          CMDLINE=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin 2>/dev/null | head -n1)
+          export PATH="$CMDLINE:$ANDROID_HOME/platform-tools:$PATH"
           sdkmanager --version
           yes | sdkmanager --licenses > /dev/null || true
           sdkmanager --install "platforms;android-37.2" "build-tools;37.0.0" \
