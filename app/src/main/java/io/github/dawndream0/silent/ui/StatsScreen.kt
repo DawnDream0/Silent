@@ -70,6 +70,12 @@ fun StatsScreen(state: UiState) {
             StatTile("权限拦截", stats?.permissions ?: 0, Modifier.weight(1f))
             StatTile("特殊访问拦截", stats?.appOps ?: 0, Modifier.weight(1f))
         }
+        Text(
+            "唤醒锁 / 定时器计数会在结束充电或开机后清零，已采集的标签记录保留。",
+            fontSize = 10.sp,
+            color = MiuixTheme.colorScheme.onBackgroundVariant,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
 
         Card(insideMargin = PaddingValues(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

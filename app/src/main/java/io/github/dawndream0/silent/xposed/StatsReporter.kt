@@ -1,6 +1,9 @@
 package io.github.dawndream0.silent.xposed
 
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
@@ -81,6 +84,12 @@ internal class StatsReporter(
     private val handler = Handler(thread.looper)
     private var started = false
 
+    /** Last published charging state; null until the first battery read. */
+    private var lastPlugged: Int? = null
+
+    /** Set once the boot_count comparison has been persisted, so hot reloads do not reset again. */
+    private var bootChecked = false
+
     private val flusher = object : Runnable {
         override fun run() {
             try {
@@ -95,7 +104,7 @@ internal class StatsReporter(
     fun start() {
         if (started) return
         started = true
-        handler.postDelayed(flusher, FLUSH_INTERVAL)
+        handler.postDelayed(flusher, 1_000L)
     }
 
     /** Clears every counter, per-app item and event; used by the UI "重置统计" action. */
@@ -111,6 +120,38 @@ internal class StatsReporter(
         holds.clear()
         Diagnostics.clearEvents()
         publishNow()
+    }
+
+    /**
+     * Starts a new stats session (boot / charger unplug): zeroes the aggregate and per-tag
+     * counters but keeps the observed tag maps, so per-tag switches remain available without
+     * waiting for the app to trigger again.
+     */
+    private fun resetSessionCounters() {
+        wakeLocks.set(0)
+        alarms.set(0)
+        for (c in perApp.values) {
+            c.wakeLocks.set(0)
+            c.wakes.set(0)
+            c.heldMs.set(0)
+            c.alarms.set(0)
+            c.lastAt = 0L
+        }
+        for (app in items.values) {
+            for (item in app.wakeLocks.values) {
+                item.count.set(0)
+                item.blocked.set(0)
+                item.heldMs.set(0)
+                item.lastAt = 0L
+            }
+            for (item in app.alarms.values) {
+                item.count.set(0)
+                item.blocked.set(0)
+                item.heldMs.set(0)
+                item.lastAt = 0L
+            }
+        }
+        holds.clear()
     }
 
     /** Stops the flusher and the HandlerThread before the classloader is retired. */
@@ -251,6 +292,78 @@ internal class StatsReporter(
         xp.log(Log.WARN, TAG, "$scope: $message")
     }
 
+    /**
+     * Boot and charger-unplug both start a fresh stats session. The comparison against
+     * `boot_count` keeps hot reloads from clearing the counters.
+     */
+    private fun checkSessionBoundaries() {
+        checkBootCount()
+        checkCharging()
+    }
+
+    private fun checkBootCount() {
+        if (bootChecked) return
+        val c = ctx() ?: return
+        val bootCount = try {
+            Settings.Global.getInt(c.contentResolver, Settings.Global.BOOT_COUNT, -1)
+        } catch (_: Throwable) {
+            -1
+        }
+        if (bootCount < 0) return
+        bootChecked = true
+        val last = try {
+            Settings.Global.getInt(c.contentResolver, Keys.SETTINGS_STATS_BOOT, -1)
+        } catch (_: Throwable) {
+            -1
+        }
+        if (last == bootCount) return
+        val previousStats = try {
+            Settings.Global.getString(c.contentResolver, Keys.SETTINGS_STATS)
+        } catch (_: Throwable) {
+            null
+        }
+        try {
+            Settings.Global.putInt(c.contentResolver, Keys.SETTINGS_STATS_BOOT, bootCount)
+        } catch (_: Throwable) {
+            // Best effort; the next boot retries the comparison.
+        }
+        resetSessionCounters()
+        restoreObservedTags(previousStats)
+        Log.i(TAG, "boot $bootCount: wake-lock/alarm counters reset")
+    }
+
+    /** Keeps the tag names from the previous boot so the per-tag switches survive a reboot. */
+    private fun restoreObservedTags(raw: String?) {
+        val snapshot = StatsSnapshot.fromJson(raw) ?: return
+        for (stat in snapshot.apps) {
+            if (stat.uid < FirstApp.Uid) continue
+            val app = appItems(stat.uid)
+            stat.wakeLockTags.take(MAX_TAGS).forEach { tag ->
+                if (tag.name.isNotEmpty()) app.wakeLocks.computeIfAbsent(tag.name) { Item() }
+            }
+            stat.alarmTags.take(MAX_ALARM_TAGS).forEach { tag ->
+                if (tag.name.isNotEmpty()) app.alarms.computeIfAbsent(tag.name) { Item() }
+            }
+        }
+    }
+
+    private fun checkCharging() {
+        val c = ctx() ?: return
+        val intent = try {
+            c.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        } catch (_: Throwable) {
+            null
+        } ?: return
+        val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1)
+        if (plugged < 0) return
+        val previous = lastPlugged
+        lastPlugged = plugged
+        if (previous != null && previous != 0 && plugged == 0) {
+            resetSessionCounters()
+            Log.i(TAG, "charger disconnected: wake-lock/alarm counters reset")
+        }
+    }
+
     private fun publish() {
         val ctx = ctx() ?: return
 
@@ -264,6 +377,8 @@ internal class StatsReporter(
         } catch (_: Throwable) {
             return
         }
+
+        checkSessionBoundaries()
 
         if (!enabled()) return
         trim()

@@ -31,6 +31,9 @@ object Keys {
     /** Granted runtime permissions per uid, published by system_server for other users. */
     const val SETTINGS_PERMS = "silent_perms"
 
+    /** Last boot_count whose wake-lock/alarm counters were reset; survives hot reloads. */
+    const val SETTINGS_STATS_BOOT = "silent_stats_boot"
+
     /** Monotonic token: when it changes, the hook side clears all counters. */
     const val STATS_RESET = "global/stats_reset"
 

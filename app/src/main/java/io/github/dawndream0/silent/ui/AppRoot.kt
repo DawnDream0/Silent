@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -27,7 +28,10 @@ fun AppRoot(vm: MainViewModel) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableIntStateOf(0) }
+    var sort by rememberSaveable { mutableIntStateOf(0) }
     var detailUid by rememberSaveable { mutableStateOf<Int?>(null) }
+    // Hoisted here so opening an app detail page (or switching tabs) does not reset the list.
+    val appsListState = rememberLazyListState()
 
     LaunchedEffect(detailUid) {
         detailUid?.let { vm.openApp(it) }
@@ -90,6 +94,9 @@ fun AppRoot(vm: MainViewModel) {
                         onQueryChange = { query = it },
                         filter = filter,
                         onFilterChange = { filter = it },
+                        sort = sort,
+                        onSortChange = { sort = it },
+                        listState = appsListState,
                         onOpen = { detailUid = it },
                     )
                     1 -> StatsScreen(state)
