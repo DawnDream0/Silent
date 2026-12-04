@@ -14,6 +14,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -25,6 +26,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun SettingsScreen(state: UiState, vm: MainViewModel) {
+    val context = LocalContext.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -170,7 +172,7 @@ fun SettingsScreen(state: UiState, vm: MainViewModel) {
         }
 
         Text(
-            "Silent 1.3.1 · Apache-2.0 · 仅支持 Android 17 / HyperOS 4",
+            "Silent ${context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.5.0"} · Apache-2.0 · 仅支持 Android 17 / HyperOS 4",
             fontSize = 10.sp,
             color = MiuixTheme.colorScheme.onBackgroundVariant,
             modifier = Modifier.padding(top = 4.dp),

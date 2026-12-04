@@ -4,7 +4,7 @@ package io.github.dawndream0.silent.core
  * Every key stored in the libxposed remote preferences group [GROUP].
  *
  * Policies are keyed by **uid**, not by package name: dual apps (应用分身) of the same package run
- * under a different uid (e.g. `99900000 + appId`), and the user asked for fully independent rules.
+ * under a different uid (e.g. `99900000 + appId`), so each instance keeps independent rules.
  */
 object Keys {
     const val GROUP = "policy"
@@ -30,9 +30,6 @@ object Keys {
 
     /** Granted runtime permissions per uid, published by system_server for other users. */
     const val SETTINGS_PERMS = "silent_perms"
-
-    /** One-way marker: the v1.1 real revokes were restored. */
-    const val SETTINGS_MIGRATED = "silent_perm_migrated"
 
     /** Monotonic token: when it changes, the hook side clears all counters. */
     const val STATS_RESET = "global/stats_reset"

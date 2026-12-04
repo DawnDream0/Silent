@@ -3,7 +3,6 @@ package io.github.dawndream0.silent.xposed
 import android.app.AppOpsManager
 import android.content.Context
 import android.content.SharedPreferences
-import android.content.pm.PackageManager
 import android.util.Log
 import io.github.dawndream0.silent.core.AppPolicy
 import io.github.dawndream0.silent.core.Keys
@@ -49,7 +48,6 @@ internal class PolicyRepository(
     @Volatile
     private var packageByUid: Map<Int, String> = emptyMap()
 
-    private val permBridge = PermissionBridge(xp) { ctx() }
     private val appOps = AppOpsBridge { ctx() }
     private var prefs: SharedPreferences? = null
     private var loadedOnce = false
@@ -257,7 +255,7 @@ internal class PolicyRepository(
      * Value-based permission matcher: works for old `(perm, pid, uid)`, new
      * `(pkg, perm, deviceId, userId)` and `(uid, perm, deviceId)` style signatures.
      *
-     * v1.3.5 起 DENY 和 IGNORE 都返回拒绝：IGNORE 仍会尽量写入 AppOps MODE_IGNORED，但不再依赖
+     * DENY 和 IGNORE 都返回拒绝：IGNORE 仍会尽量写入 AppOps MODE_IGNORED，但不再依赖
      * AppOps 单独兜底，避免在 HyperOS 上变成事实放行。ALLOW 返回授予，DEFAULT 放行给系统。
      */
     fun matchPermission(args: List<Any?>): PermissionHit? {
@@ -310,16 +308,8 @@ internal class PolicyRepository(
     }
 
     private fun reconcile(snapshot: PolicySnapshot) {
-        val ctx = ctx() ?: return
-        if (!snapshot.enabled) return
+        if (!snapshot.enabled || ctx() == null) return
         rebuildMaps(snapshot)
-        val pm = ctx.packageManager
-
-        Diagnostics.hook("PermissionBridge", permBridge.available, permBridge.status())
-
-        // v1.3 不再调用 grant/revoke 修改系统授权，只做一次性修复：把 v1.1 时代真实撤销过的
-        // 危险权限还回系统，避免升级后应用仍处于被撤销状态。
-        migrateRealState(pm, snapshot)
 
         for ((uid, policy) in snapshot.apps) {
             if (uid < FirstApp.Uid) continue
@@ -369,39 +359,6 @@ internal class PolicyRepository(
         }
     }
 
-    /** Restores the real system grants that Silent 1.1 revoked, exactly once after the upgrade. */
-    private fun migrateRealState(pm: PackageManager, snapshot: PolicySnapshot) {
-        val c = ctx() ?: return
-        val done = try {
-            android.provider.Settings.Global.getLong(c.contentResolver, Keys.SETTINGS_MIGRATED, 0L)
-        } catch (_: Throwable) {
-            0L
-        }
-        if (done >= MIGRATION_VERSION) return
-
-        for ((uid, policy) in snapshot.apps) {
-            if (uid < FirstApp.Uid) continue
-            val pkg = packageByUid[uid] ?: continue
-            for ((permission, _) in policy.permissions) {
-                if (!isDangerous(pm, permission)) continue
-                if (permBridge.granted(pkg, permission, uid) != false) continue
-                permBridge.updateFlags(pkg, permission, FLAG_MASK, 0, uid)
-                permBridge.grant(pkg, permission, uid)
-            }
-        }
-        try {
-            android.provider.Settings.Global.putLong(
-                c.contentResolver,
-                Keys.SETTINGS_MIGRATED,
-                MIGRATION_VERSION,
-            )
-        } catch (_: Throwable) {
-            // Retried next boot if it fails.
-            return
-        }
-        Diagnostics.hook("PermissionMigration", true, "已把旧版真实撤销的权限还给系统")
-    }
-
     private fun applyAppOp(pkg: String, op: String, state: Int, uid: Int) {
         if (!appOps.available) return
         val desired = when (state) {
@@ -429,13 +386,6 @@ internal class PolicyRepository(
         null
     }
 
-    private fun isDangerous(pm: PackageManager, permission: String): Boolean = try {
-        val info = pm.getPermissionInfo(permission, 0)
-        (info.protectionLevel and 0xF) == 1
-    } catch (_: Throwable) {
-        false
-    }
-
     private fun describe(t: Throwable): String {
         val cause = (t as? java.lang.reflect.InvocationTargetException)?.cause ?: t
         return "${cause.javaClass.simpleName}: ${cause.message}"
@@ -443,10 +393,7 @@ internal class PolicyRepository(
 
     companion object {
         private const val TAG = "Silent"
-        private const val MIGRATION_VERSION = 2L
         private const val PER_USER_RANGE = 100_000
 
-        // PackageManager.FLAG_PERMISSION_USER_SET | FLAG_PERMISSION_USER_FIXED
-        private const val FLAG_MASK = 0x1 or 0x2
     }
 }
