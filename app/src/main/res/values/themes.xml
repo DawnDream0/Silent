@@ -7,5 +7,5 @@
         <item name="android:windowBackground">@android:color/transparent</item>
     </style>
 
-    <color name="ic_launcher_background">#1B6EF3</color>
+    <color name="ic_launcher_background">#F7F1E6</color>
 </resources>
