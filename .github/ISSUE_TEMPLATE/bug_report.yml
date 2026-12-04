@@ -1,0 +1,70 @@
+name: Bug 报告
+description: 模块未生效、崩溃、统计异常或系统不稳定
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先确认：设备为 Android 17 / HyperOS 4，LSPosed API 102，模块作用域只勾选「系统框架」。
+        安装或覆盖升级后如果没生效，先重启一次 system_server。
+  - type: input
+    id: device
+    attributes:
+      label: 机型
+      placeholder: 例如 小米 15s Pro
+    validations:
+      required: true
+  - type: input
+    id: rom
+    attributes:
+      label: 系统版本
+      description: 设置 → 我的设备 → 版本，或 `adb shell getprop ro.build.display.id`
+      placeholder: 例如 OS4.0.6.0.XODCNXM / Android 17
+    validations:
+      required: true
+  - type: input
+    id: lsposed
+    attributes:
+      label: LSPosed 版本与 API
+      placeholder: 例如 2.2.2 · API 102
+    validations:
+      required: true
+  - type: input
+    id: module
+    attributes:
+      label: Silent 版本
+      description: 设置页顶部显示，或 APK 文件名
+      placeholder: 例如 0.5.0 (500)
+    validations:
+      required: true
+  - type: dropdown
+    id: scope
+    attributes:
+      label: 作用域
+      options:
+        - 仅「系统框架」
+        - 勾选了其他应用
+        - 不清楚
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: 1. 打开… 2. 点击… 3. 期望… 实际…
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志 / 截图
+      description: LSPosed 日志导出、`adb logcat -s Silent`、设置页「Hook 锚点」与「上次崩溃」。请先抹掉手机号、账号等个人信息。
+      render: text
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 确认
+      options:
+        - label: 我已阅读 README 的「已知限制与风险」，并理解本模块会 Hook system_server
+          required: true
+        - label: 日志与截图中不包含个人隐私信息
+          required: true

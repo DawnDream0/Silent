@@ -1,0 +1,27 @@
+# Gradle / build
+.gradle/
+build/
+.kotlin/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Local SDK path & IDE
+local.properties
+.idea/
+*.iml
+
+# Signing material — never commit
+*.jks
+*.keystore
+keystore.properties
+
+# Build artifacts
+*.apk
+*.apks
+*.aab
+*.zip
+
+# Logs / OS noise
+*.log
+.DS_Store

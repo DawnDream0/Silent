@@ -1,0 +1,294 @@
+package io.github.dawndream0.silent.xposed
+
+import android.content.Context
+import android.content.pm.PackageInfo
+import android.provider.Settings
+import android.util.Log
+import io.github.dawndream0.silent.core.Keys
+import io.github.libxposed.api.XposedInterface
+import org.json.JSONArray
+import org.json.JSONObject
+import java.lang.reflect.Method
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+
+/**
+ * Publishes the installed instances of *other* users (应用分身 / dual apps) so the UI can list and
+ * configure them. The main user is enumerated by the app itself, this only covers the rest.
+ *
+ * Runs in system_server, which is allowed to query packages per user; a normal app is not.
+ */
+internal class AppInventory(
+    private val xp: XposedInterface,
+    private val contextProvider: () -> Context?,
+) {
+    private var publishes = 0
+
+    private val worker: ScheduledExecutorService =
+        Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "SilentInventory").apply { isDaemon = true }
+        }
+
+    fun shutdown() {
+        worker.shutdownNow()
+    }
+
+    fun start() {
+        worker.schedule({ runCatching { publish() } }, 20, TimeUnit.SECONDS)
+        worker.scheduleWithFixedDelay(
+            { runCatching { publish() } },
+            60, 60, TimeUnit.SECONDS,
+        )
+    }
+
+    private fun publish() {
+        val ctx = contextProvider() ?: return
+        val pm = ctx.packageManager
+        val users = userIds(ctx)
+        if (users.isEmpty()) {
+            Diagnostics.hook("AppInventory", false, "no user list")
+            return
+        }
+
+        val flags = packageInfoFlags()
+        val array = JSONArray()
+        val perms = JSONObject()
+        var count = 0
+        var queried = 0
+        var permApps = 0
+        val seenUids = HashSet<Int>()
+        for (userId in users) {
+            if (userId == 0) continue
+            val packages = packagesOfUser(pm, flags, userId) ?: continue
+            queried++
+            for (info in packages) {
+                val uid = info.applicationInfo?.uid ?: continue
+                if (uid < FirstApp.Uid || !seenUids.add(uid)) continue
+                val pkg = info.packageName ?: continue
+                array.put(JSONObject().put("u", uid).put("p", pkg))
+                count++
+                if (permApps < MAX_PERM_APPS) {
+                    val granted = grantedDangerous(pm, info)
+                    if (granted.isNotEmpty()) {
+                        perms.put(uid.toString(), JSONArray(granted))
+                        permApps++
+                    }
+                }
+                if (count >= MAX_INSTANCES) break
+            }
+            if (count >= MAX_INSTANCES) break
+        }
+
+        publishes++
+        if (count == 0 && (publishes <= 3 || publishes % 10 == 0)) {
+            // Some HyperOS builds hide the dual user from both UserManager and
+            // getInstalledPackagesAsUser; probe each main package inside user 999 instead.
+            count = probeClones(pm, flags, array, perms, seenUids)
+        }
+
+        try {
+            Settings.Global.putString(ctx.contentResolver, Keys.SETTINGS_APPS, array.toString())
+        } catch (t: Throwable) {
+            Diagnostics.hook("AppInventory", false, "apps: ${t.message}")
+            return
+        }
+        try {
+            Settings.Global.putString(ctx.contentResolver, Keys.SETTINGS_PERMS, perms.toString())
+        } catch (t: Throwable) {
+            // The instance list above already landed; permissions can retry next minute.
+            Diagnostics.hook("AppPermissions", false, "perms: ${t.message}")
+            return
+        }
+        Diagnostics.hook(
+            "AppInventory",
+            true,
+            "users=${users.filter { it != 0 }} queried=$queried instances=$count perms=$permApps",
+        )
+    }
+
+    private fun userIds(ctx: Context): List<Int> {
+        val um = try {
+            ctx.getSystemService("user")
+        } catch (_: Throwable) {
+            null
+        } ?: return emptyList()
+
+        val fromUsers = try {
+            @Suppress("UNCHECKED_CAST")
+            val list = um.javaClass.getMethod("getUsers").invoke(um) as? List<Any>
+            list?.mapNotNull { userInfoId(it) }
+        } catch (_: Throwable) {
+            null
+        }
+        if (!fromUsers.isNullOrEmpty()) {
+            return (fromUsers + 999).distinct()
+        }
+
+        val fromProfiles = try {
+            @Suppress("UNCHECKED_CAST")
+            val list = um.javaClass.getMethod("getUserProfiles").invoke(um) as? List<*>
+            list?.mapNotNull { handle ->
+                try {
+                    handle?.javaClass?.getMethod("getIdentifier")?.invoke(handle) as? Int
+                } catch (_: Throwable) {
+                    null
+                }
+            }
+        } catch (_: Throwable) {
+            null
+        }
+        // MIUI/HyperOS keeps dual apps in user 999; probe it when the platform hides the user list.
+        return ((fromProfiles ?: emptyList()) + 999).distinct()
+    }
+
+    private fun userInfoId(info: Any): Int? = try {
+        info.javaClass.getField("id").getInt(info)
+    } catch (_: Throwable) {
+        try {
+            info.javaClass.getMethod("getIdentifier").invoke(info) as? Int
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun packageInfoFlags(): Any? = try {
+        Class.forName("android.content.pm.PackageManager\$PackageInfoFlags")
+            .getMethod("of", Long::class.javaPrimitiveType)
+            .invoke(null, GET_PERMISSIONS)
+    } catch (_: Throwable) {
+        null
+    }
+
+    /** Granted runtime permissions of this instance, as the system sees them right now. */
+    private fun grantedDangerous(pm: android.content.pm.PackageManager, info: PackageInfo): List<String> {
+        val requested = info.requestedPermissions ?: return emptyList()
+        val flags = info.requestedPermissionsFlags ?: return emptyList()
+        val out = ArrayList<String>(8)
+        for (i in requested.indices) {
+            if (i >= flags.size) break
+            if ((flags[i] and PackageInfo.REQUESTED_PERMISSION_GRANTED) == 0) continue
+            val name = requested[i] ?: continue
+            if (isDangerous(pm, name)) out.add(name)
+            if (out.size >= MAX_PERMS_PER_APP) break
+        }
+        return out
+    }
+
+    private fun isDangerous(pm: android.content.pm.PackageManager, permission: String): Boolean {
+        dangerous[permission]?.let { return it }
+        val value = try {
+            (pm.getPermissionInfo(permission, 0).protectionLevel and 0xF) == 1
+        } catch (_: Throwable) {
+            false
+        }
+        dangerous[permission] = value
+        return value
+    }
+
+    private val dangerous = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    private fun packagesOfUser(
+        pm: android.content.pm.PackageManager,
+        flags: Any?,
+        userId: Int,
+    ): List<PackageInfo>? {
+        val clazz = pm.javaClass
+        val candidates = ArrayList<Pair<Method, Any>>(3)
+        if (flags != null) {
+            methodOrNull(clazz, "getInstalledPackagesAsUser", flags.javaClass, Integer.TYPE)
+                ?.let { candidates.add(it to flags) }
+        }
+        methodOrNull(clazz, "getInstalledPackagesAsUser", java.lang.Long.TYPE, Integer.TYPE)
+            ?.let { candidates.add(it to GET_PERMISSIONS) }
+        methodOrNull(clazz, "getInstalledPackagesAsUser", Integer.TYPE, Integer.TYPE)
+            ?.let { candidates.add(it to GET_PERMISSIONS.toInt()) }
+
+        for ((method, arg) in candidates) {
+            try {
+                @Suppress("UNCHECKED_CAST")
+                val list = method.invoke(pm, arg, userId) as? List<PackageInfo>
+                if (!list.isNullOrEmpty()) return list
+            } catch (_: Throwable) {
+                // try the next signature
+            }
+        }
+        return null
+    }
+
+    /** Probes user 999 one package at a time when enumeration is unavailable. */
+    private fun probeClones(
+        pm: android.content.pm.PackageManager,
+        flags: Any?,
+        array: JSONArray,
+        perms: JSONObject,
+        seenUids: HashSet<Int>,
+    ): Int {
+        val base = try {
+            @Suppress("DEPRECATION")
+            pm.getInstalledPackages(GET_PERMISSIONS.toInt())
+        } catch (_: Throwable) {
+            return 0
+        }
+        var count = 0
+        var permApps = 0
+        for (info in base) {
+            if (count >= MAX_PROBES) break
+            val pkg = info.packageName ?: continue
+            val clone = packageInfoAsUser(pm, pkg, flags, 999) ?: continue
+            val uid = clone.applicationInfo?.uid ?: continue
+            if (uid < FirstApp.Uid || !seenUids.add(uid)) continue
+            array.put(JSONObject().put("u", uid).put("p", pkg))
+            count++
+            if (permApps < MAX_PERM_APPS) {
+                val granted = grantedDangerous(pm, clone)
+                if (granted.isNotEmpty()) {
+                    perms.put(uid.toString(), JSONArray(granted))
+                    permApps++
+                }
+            }
+        }
+        return count
+    }
+
+    private fun packageInfoAsUser(
+        pm: android.content.pm.PackageManager,
+        pkg: String,
+        flags: Any?,
+        userId: Int,
+    ): PackageInfo? {
+        val clazz = pm.javaClass
+        val candidates = ArrayList<Pair<Method, Any>>(3)
+        if (flags != null) {
+            methodOrNull(clazz, "getPackageInfoAsUser", String::class.java, flags.javaClass, Integer.TYPE)
+                ?.let { candidates.add(it to flags) }
+        }
+        methodOrNull(clazz, "getPackageInfoAsUser", String::class.java, java.lang.Long.TYPE, Integer.TYPE)
+            ?.let { candidates.add(it to GET_PERMISSIONS) }
+        methodOrNull(clazz, "getPackageInfoAsUser", String::class.java, Integer.TYPE, Integer.TYPE)
+            ?.let { candidates.add(it to GET_PERMISSIONS.toInt()) }
+        for ((method, arg) in candidates) {
+            try {
+                return method.invoke(pm, pkg, arg, userId) as? PackageInfo
+            } catch (_: Throwable) {
+                // try the next signature
+            }
+        }
+        return null
+    }
+
+    private fun methodOrNull(clazz: Class<*>, name: String, vararg params: Class<*>): Method? = try {
+        clazz.getMethod(name, *params).apply { isAccessible = true }
+    } catch (_: Throwable) {
+        null
+    }
+
+    companion object {
+        private const val TAG = "Silent"
+        private const val MAX_INSTANCES = 800
+        private const val MAX_PERM_APPS = 120
+        private const val MAX_PERMS_PER_APP = 16
+        private const val MAX_PROBES = 400
+        private const val GET_PERMISSIONS = 0x1000L
+    }
+}
