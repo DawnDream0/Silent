@@ -245,7 +245,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val list = withContext(Dispatchers.IO) {
             runCatching { enumerate() }.getOrDefault(emptyList())
         }
-        _state.update { it.copy(apps = list.distinctBy { it.uid }, loadingApps = false) }
+        _state.update { it.copy(apps = list.distinctBy { it.pkg to it.userId }, loadingApps = false) }
         // The instance list of other users arrives from system_server; refresh when it changes.
         viewModelScope.launch {
             while (isActive) {
@@ -279,7 +279,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 system = systemUid || (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0,
                 version = pi.versionName ?: "",
             )
-        }.distinctBy { it.uid }
+        }.distinctBy { it.pkg to it.userId }
             .sortedWith(compareBy({ it.system }, { it.label.lowercase() }))
     }
 
@@ -291,55 +291,56 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val instances = StatsSnapshot.instancesFromJson(raw)
         if (instances.isEmpty()) return current
 
-        val known = current.mapTo(HashSet()) { it.uid }
-        val byPkg = current.associateBy { it.pkg }
-        val added = ArrayList<AppEntry>(instances.size)
+        val byKey = current.associateBy { it.pkg to it.userId }.toMutableMap()
         for (instance in instances) {
-            if (!known.add(instance.uid)) continue
-            val main = byPkg[instance.pkg]
+            val key = instance.pkg to instance.userId
+            val existing = byKey[key]
+            val main = byKey[instance.pkg to 0]
             val pmInfo = runCatching {
                 pm.getApplicationInfo(instance.pkg, PackageManager.ApplicationInfoFlags.of(0))
             }.getOrNull()
             val pmLabel = pmInfo?.let {
                 runCatching { it.loadLabel(pm).toString() }.getOrNull()
-            }?.takeIf { it.isNotBlank() && it != instance.pkg }
-            val mainLabel = main?.label?.takeIf {
-                it.isNotBlank() && it != main.pkg
             }
-            val label = mainLabel
-                ?: pmLabel
-                ?: instance.label.takeIf { it.isNotBlank() && it != instance.pkg }
-                ?: instance.pkg
+            val label = listOfNotNull(
+                main?.label,
+                pmLabel,
+                instance.label,
+                existing?.label,
+            ).firstOrNull {
+                it.isNotBlank() && it != instance.pkg
+            } ?: instance.pkg
             val pmSystem = pmInfo != null &&
                 (pmInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-            added.add(
-                AppEntry(
-                    uid = instance.uid,
-                    pkg = instance.pkg,
-                    label = label,
-                    userId = instance.userId,
-                    system = main?.system == true || instance.system || pmSystem,
-                    version = main?.version ?: instance.version,
-                ),
+            val version = listOfNotNull(
+                existing?.version,
+                main?.version,
+                instance.version,
+            ).firstOrNull { it.isNotEmpty() }.orEmpty()
+            byKey[key] = AppEntry(
+                uid = existing?.uid ?: instance.uid,
+                pkg = instance.pkg,
+                label = label,
+                userId = instance.userId,
+                system = existing?.system == true || main?.system == true ||
+                    instance.system || pmSystem,
+                version = version,
             )
         }
-        if (added.isEmpty()) return current
-        return (current + added).distinctBy { it.uid }
-            .sortedWith(compareBy({ it.system }, { it.label.lowercase() }))
+        return byKey.values.sortedWith(compareBy({ it.system }, { it.label.lowercase() }))
     }
 
-    fun openApp(uid: Int) {
-        viewModelScope.launch { refreshDetail(uid) }
+    fun openApp(uid: Int, pkg: String) {
+        viewModelScope.launch { refreshDetail(uid, pkg) }
     }
 
     fun closeApp() {
         _state.update { it.copy(detail = null) }
     }
 
-    private suspend fun refreshDetail(uid: Int) {
+    private suspend fun refreshDetail(uid: Int, pkg: String) {
         val app = getApplication<Application>()
-        val entry = _state.value.apps.firstOrNull { it.uid == uid }
-        val pkg = entry?.pkg ?: return
+        val entry = _state.value.apps.firstOrNull { it.uid == uid && it.pkg == pkg }
         val detail = withContext(Dispatchers.IO) {
             try {
                 val pm = app.packageManager
@@ -358,12 +359,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * signature/privileged last. For a dual app the manifest is identical, but the framework
      * grant state of that user is not readable from here, so it is reported as unknown.
      */
-    private fun permissions(pm: PackageManager, pi: PackageInfo, app: AppEntry): List<DetailPermission> {
+    private fun permissions(pm: PackageManager, pi: PackageInfo, app: AppEntry?): List<DetailPermission> {
         val requested = pi.requestedPermissions ?: return emptyList()
         val entries = requested.distinct().map { name ->
             permissionCache.getOrPut(name) { PermissionCatalog.entry(pm, name) }
         }.sortedWith { a, b -> PermissionCatalog.compare(a, b) }
-        val published = if (app.dual) _state.value.grantedByUid[app.uid] else null
+        val published = if (app != null && app.dual) {
+            _state.value.grantedByUid[app.uid]
+        } else {
+            null
+        }
 
         return entries.map { entry ->
             DetailPermission(
@@ -374,7 +379,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 kindText = entry.kindText,
                 dangerous = entry.dangerous,
                 granted = when {
-                    !app.dual -> isGranted(pm, pi, entry.permission)
+                    app?.dual != true -> isGranted(pm, pi, entry.permission)
                     published != null && entry.dangerous -> entry.permission in published
                     else -> null
                 },
@@ -419,7 +424,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _state.value.grantedByUid
         }
         if (store != null) refreshPolicy()
-        val detailUid = _state.value.detail?.uid
+        val detail = _state.value.detail
         _state.update {
             it.copy(
                 stats = StatsSnapshot.fromJson(result.first),
@@ -427,7 +432,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 grantedByUid = granted,
             )
         }
-        if (grantedChanged && detailUid != null) refreshDetail(detailUid)
+        if (grantedChanged && detail != null) refreshDetail(detail.uid, detail.pkg)
     }
 
     // ---------------------------------------------------------------------------------------
@@ -475,7 +480,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             State.DENY, State.ALLOW, State.IGNORE -> {
                 viewModelScope.launch {
                     delay(1_200)
-                    refreshDetail(uid)
+                    refreshDetail(uid, pkg)
                 }
             }
         }

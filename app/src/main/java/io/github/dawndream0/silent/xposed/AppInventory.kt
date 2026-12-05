@@ -53,6 +53,16 @@ internal class AppInventory(
         }
 
         val flags = packageInfoFlags()
+        val mainPackages = runCatching {
+            packagesOfUser(pm, flags, 0)
+        }.getOrNull() ?: runCatching {
+            @Suppress("DEPRECATION")
+            pm.getInstalledPackages(GET_PERMISSIONS.toInt())
+        }.getOrNull().orEmpty()
+        val mainByPkg = mainPackages
+            .mapNotNull { info -> info.packageName?.let { it to info } }
+            .toMap()
+        val mainAdded = HashSet<String>()
         val array = JSONArray()
         val perms = JSONObject()
         var count = 0
@@ -67,6 +77,12 @@ internal class AppInventory(
                 val uid = info.applicationInfo?.uid ?: continue
                 if (uid < FirstApp.Uid || !seenUids.add(uid)) continue
                 val pkg = info.packageName ?: continue
+                val main = mainByPkg[pkg]
+                if (main != null && mainAdded.add(pkg)) {
+                    val mainUid = main.applicationInfo?.uid ?: 0
+                    array.put(appJson(pm, main, mainUid, pkg))
+                    count++
+                }
                 array.put(appJson(pm, info, uid, pkg))
                 count++
                 if (permApps < MAX_PERM_APPS) {
@@ -253,6 +269,10 @@ internal class AppInventory(
         } catch (_: Throwable) {
             return 0
         }
+        val baseByPkg = base.mapNotNull { info ->
+            info.packageName?.let { it to info }
+        }.toMap()
+        val mainAdded = HashSet<String>()
         var count = 0
         var permApps = 0
         for (info in base) {
@@ -261,6 +281,12 @@ internal class AppInventory(
             val clone = packageInfoAsUser(pm, pkg, flags, 999) ?: continue
             val uid = clone.applicationInfo?.uid ?: continue
             if (uid < FirstApp.Uid || !seenUids.add(uid)) continue
+            val main = baseByPkg[pkg]
+            if (main != null && mainAdded.add(pkg)) {
+                val mainUid = main.applicationInfo?.uid ?: 0
+                array.put(appJson(pm, main, mainUid, pkg))
+                count++
+            }
             val json = appJson(pm, clone, uid, pkg)
             if (json.optString("l").isBlank() || json.optString("l") == pkg) {
                 json.put("l", appLabel(pm, info).ifBlank { pkg })

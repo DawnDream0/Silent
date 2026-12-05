@@ -29,10 +29,10 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
-fun AppDetailScreen(state: UiState, vm: MainViewModel, uid: Int) {
-    val app = state.apps.firstOrNull { it.uid == uid }
+fun AppDetailScreen(state: UiState, vm: MainViewModel, uid: Int, pkg: String) {
+    val app = state.apps.firstOrNull { it.uid == uid && it.pkg == pkg }
     val policy = state.policy.apps[uid]
-    val detail = state.detail?.takeIf { it.uid == uid }
+    val detail = state.detail?.takeIf { it.uid == uid && it.pkg == pkg }
     val stat = state.stats?.apps?.firstOrNull { it.uid == uid }
     val systemUid = uid in 0 until 10_000
 
@@ -45,12 +45,12 @@ fun AppDetailScreen(state: UiState, vm: MainViewModel, uid: Int) {
     ) {
         Card(insideMargin = PaddingValues(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                AppAvatar(app?.label ?: (detail?.pkg ?: ""), app?.pkg ?: "", size = 52.dp)
+                AppAvatar(app?.label ?: pkg, app?.pkg ?: pkg, size = 52.dp)
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            app?.label ?: detail?.pkg ?: "未知应用",
+                            app?.label ?: detail?.pkg ?: pkg,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f),
@@ -69,7 +69,7 @@ fun AppDetailScreen(state: UiState, vm: MainViewModel, uid: Int) {
                         }
                     }
                     Text(
-                        app?.pkg ?: detail?.pkg ?: "",
+                        app?.pkg ?: detail?.pkg ?: pkg,
                         fontSize = 12.sp,
                         color = MiuixTheme.colorScheme.onBackgroundVariant,
                     )

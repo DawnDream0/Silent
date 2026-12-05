@@ -46,7 +46,7 @@ fun AppsScreen(
     sort: Int,
     onSortChange: (Int) -> Unit,
     listState: LazyListState,
-    onOpen: (Int) -> Unit,
+    onOpen: (AppEntry) -> Unit,
 ) {
     val statsByUid = remember(state.stats) {
         state.stats?.apps?.associateBy { it.uid }.orEmpty()
@@ -54,7 +54,7 @@ fun AppsScreen(
     val activeFilter = filter.coerceIn(0, 2)
 
     val filtered = remember(state.apps, state.policy, state.stats, query, activeFilter, sort) {
-        val base = state.apps.distinctBy { it.uid }.filter { app ->
+        val base = state.apps.distinctBy { it.pkg to it.userId }.filter { app ->
             val matchesQuery = query.isBlank() ||
                 app.label.contains(query, ignoreCase = true) ||
                 app.pkg.contains(query, ignoreCase = true)
@@ -175,9 +175,9 @@ fun AppsScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(filtered, key = { "${it.uid}:${it.pkg}" }) { app ->
+                items(filtered, key = { "${it.pkg}:${it.userId}" }) { app ->
                     AppRow(app, state.policy.apps[app.uid], statsByUid[app.uid]) {
-                        onOpen(app.uid)
+                        onOpen(app)
                     }
                 }
             }

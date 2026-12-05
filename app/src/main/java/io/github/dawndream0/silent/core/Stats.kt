@@ -195,7 +195,7 @@ data class StatsSnapshot(
                     val o = array.optJSONObject(i) ?: continue
                     val uid = o.optInt("u")
                     val pkg = o.optString("p")
-                    if (uid < 10_000 || pkg.isEmpty()) continue
+                    if (uid < 0 || pkg.isEmpty()) continue
                     out.add(
                         AppInstance(
                             uid = uid,

@@ -53,18 +53,22 @@ fun AppRoot(vm: MainViewModel) {
     var filter by rememberSaveable { mutableIntStateOf(0) }
     var sort by rememberSaveable { mutableIntStateOf(0) }
     var detailUid by rememberSaveable { mutableStateOf<Int?>(null) }
+    var detailPkg by rememberSaveable { mutableStateOf<String?>(null) }
     var rankingOpen by rememberSaveable { mutableStateOf(false) }
     var hooksOpen by rememberSaveable { mutableStateOf(false) }
     // Hoisted here so opening an app detail page (or switching tabs) does not reset the list.
     val appsListState = rememberLazyListState()
 
-    LaunchedEffect(detailUid) {
-        detailUid?.let { vm.openApp(it) }
+    LaunchedEffect(detailUid, detailPkg) {
+        val uid = detailUid
+        val pkg = detailPkg
+        if (uid != null && pkg != null) vm.openApp(uid, pkg)
     }
 
     val closePage = {
         if (detailUid != null) {
             detailUid = null
+            detailPkg = null
             vm.closeApp()
         } else {
             rankingOpen = false
@@ -76,12 +80,16 @@ fun AppRoot(vm: MainViewModel) {
     }
 
     val title = when {
-        detailUid != null -> state.apps.firstOrNull { it.uid == detailUid }?.label ?: "应用详情"
+        detailUid != null -> state.apps.firstOrNull {
+            it.uid == detailUid && it.pkg == detailPkg
+        }?.label ?: "应用详情"
         rankingOpen -> "详细排行"
         else -> "Silent"
     }
     val subtitle = when {
-        detailUid != null -> state.apps.firstOrNull { it.uid == detailUid }?.pkg.orEmpty()
+        detailUid != null -> state.apps.firstOrNull {
+            it.uid == detailUid && it.pkg == detailPkg
+        }?.pkg.orEmpty()
         rankingOpen -> "唤醒与拦截排行"
         state.connected -> "${state.frameworkName} ${state.frameworkVersion} · API ${state.apiVersion}"
         else -> "未连接 LSPosed"
@@ -137,7 +145,10 @@ fun AppRoot(vm: MainViewModel) {
                             sort = sort,
                             onSortChange = { sort = it },
                             listState = appsListState,
-                            onOpen = { detailUid = it },
+                            onOpen = {
+                                detailUid = it.uid
+                                detailPkg = it.pkg
+                            },
                         )
                         else -> ConfigScreen(
                             state = state,
@@ -147,11 +158,12 @@ fun AppRoot(vm: MainViewModel) {
                     }
                 } else if (detailUid != null) {
                     val uid = detailUid
-                    if (uid != null) {
+                    val pkg = detailPkg
+                    if (uid != null && pkg != null) {
                         // Do not key this page by policyRev: re-keying recreates rememberScrollState
                         // and jumps to the top after every permission toggle. PermissionRow takes the
                         // current state as a parameter, so normal recomposition is sufficient.
-                        AppDetailScreen(state, vm, uid)
+                        AppDetailScreen(state, vm, uid, pkg)
                     }
                 } else {
                     RankingScreen(state)
