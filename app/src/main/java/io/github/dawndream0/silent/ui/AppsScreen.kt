@@ -221,7 +221,7 @@ private fun AppRow(
                         Spacer(Modifier.width(6.dp))
                         Badge(
                             "系统",
-                            if (app.uid in 0 until 1_000) Color(0xFFD9534F)
+                            if (app.uid in 0 until 10_000) Color(0xFFD9534F)
                             else MiuixTheme.colorScheme.onBackgroundVariant,
                         )
                     }
