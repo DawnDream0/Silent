@@ -216,8 +216,8 @@ private fun NavItem(
     else MiuixTheme.colorScheme.onBackgroundVariant
     Column(
         modifier = Modifier
-            .width(68.dp)
-            .height(64.dp)
+            .width(70.dp)
+            .height(68.dp)
             .selectable(
                 selected = selected,
                 onClick = onClick,
@@ -232,7 +232,7 @@ private fun NavItem(
             imageVector = icon,
             contentDescription = label,
             colorFilter = ColorFilter.tint(color),
-            modifier = Modifier.size(27.dp),
+            modifier = Modifier.size(28.dp),
         )
         Spacer(Modifier.height(2.dp))
         Text(
