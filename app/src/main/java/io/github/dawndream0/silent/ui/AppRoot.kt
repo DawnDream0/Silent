@@ -1,9 +1,17 @@
 package io.github.dawndream0.silent.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -12,6 +20,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -63,22 +72,84 @@ fun AppRoot(vm: MainViewModel) {
         state.connected -> "${state.frameworkName} ${state.frameworkVersion} · API ${state.apiVersion}"
         else -> "未连接 LSPosed"
     }
+    val isMain = detailUid == null && !rankingOpen
 
     Scaffold(
         topBar = {
-            SmallTopAppBar(
-                title = title,
-                subtitle = subtitle,
-                navigationIcon = {
-                    if (detailUid != null || rankingOpen) {
+            if (isMain) {
+                // The home hero already names the module; keep only the status-bar inset here.
+                Spacer(
+                    Modifier
+                        .fillMaxWidth()
+                        .windowInsetsTopHeight(WindowInsets.statusBars),
+                )
+            } else {
+                SmallTopAppBar(
+                    title = title,
+                    subtitle = subtitle,
+                    navigationIcon = {
                         TextButton(text = "返回", onClick = closePage)
-                    }
-                },
-            )
+                    },
+                )
+            }
         },
-        bottomBar = {
-            if (detailUid == null && !rankingOpen) {
-                FloatingNavigationBar {
+        // Let the main pages draw all the way down; the floating bar is an overlay, not a bottom slot.
+        contentWindowInsets = if (isMain) WindowInsets.statusBars else WindowInsets.systemBars,
+    ) { inner ->
+        Box(
+            Modifier
+                .padding(inner)
+                .fillMaxSize(),
+        ) {
+            Column(
+                Modifier
+                    .fillMaxSize(),
+            ) {
+                if (isMain) {
+                    when (tab) {
+                        0 -> HomeScreen(
+                            state = state,
+                            onOpenHooks = { hooksOpen = true },
+                        )
+                        1 -> AppsScreen(
+                            state = state,
+                            query = query,
+                            onQueryChange = { query = it },
+                            filter = filter,
+                            onFilterChange = { filter = it },
+                            sort = sort,
+                            onSortChange = { sort = it },
+                            listState = appsListState,
+                            onOpen = { detailUid = it },
+                        )
+                        else -> ConfigScreen(
+                            state = state,
+                            vm = vm,
+                            onOpenRanking = { rankingOpen = true },
+                        )
+                    }
+                } else if (detailUid != null) {
+                    val uid = detailUid
+                    if (uid != null) {
+                        // Do not key this page by policyRev: re-keying recreates rememberScrollState
+                        // and jumps to the top after every permission toggle. PermissionRow takes the
+                        // current state as a parameter, so normal recomposition is sufficient.
+                        AppDetailScreen(state, vm, uid)
+                    }
+                } else {
+                    RankingScreen(state)
+                }
+            }
+
+            if (isMain) {
+                FloatingNavigationBar(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 12.dp),
+                    shadowElevation = 0.dp,
+                    defaultWindowInsetsPadding = false,
+                ) {
                     FloatingNavigationBarItem(
                         selected = tab == 0,
                         onClick = { tab = 0 },
@@ -98,47 +169,6 @@ fun AppRoot(vm: MainViewModel) {
                         label = "配置",
                     )
                 }
-            }
-        },
-    ) { inner ->
-        Column(
-            Modifier
-                .padding(inner)
-                .fillMaxSize(),
-        ) {
-            if (detailUid == null && !rankingOpen) {
-                when (tab) {
-                    0 -> HomeScreen(
-                        state = state,
-                        onOpenHooks = { hooksOpen = true },
-                    )
-                    1 -> AppsScreen(
-                        state = state,
-                        query = query,
-                        onQueryChange = { query = it },
-                        filter = filter,
-                        onFilterChange = { filter = it },
-                        sort = sort,
-                        onSortChange = { sort = it },
-                        listState = appsListState,
-                        onOpen = { detailUid = it },
-                    )
-                    else -> ConfigScreen(
-                        state = state,
-                        vm = vm,
-                        onOpenRanking = { rankingOpen = true },
-                    )
-                }
-            } else if (detailUid != null) {
-                val uid = detailUid
-                if (uid != null) {
-                    // Do not key this page by policyRev: re-keying recreates rememberScrollState
-                    // and jumps to the top after every permission toggle. PermissionRow takes the
-                    // current state as a parameter, so normal recomposition is sufficient.
-                    AppDetailScreen(state, vm, uid)
-                }
-            } else {
-                RankingScreen(state)
             }
         }
     }

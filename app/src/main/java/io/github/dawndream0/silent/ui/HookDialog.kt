@@ -1,7 +1,6 @@
 package io.github.dawndream0.silent.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -92,7 +91,18 @@ fun HookDialog(
                             color = MiuixTheme.colorScheme.onBackgroundVariant,
                         )
                     }
-                    TextButton(text = "关闭", onClick = onDismiss)
+                    TextButton(
+                        text = "重新检测",
+                        onClick = onRefresh,
+                        minWidth = 0.dp,
+                        insideMargin = PaddingValues(horizontal = 7.dp, vertical = 4.dp),
+                    )
+                    TextButton(
+                        text = "关闭",
+                        onClick = onDismiss,
+                        minWidth = 0.dp,
+                        insideMargin = PaddingValues(horizontal = 7.dp, vertical = 4.dp),
+                    )
                 }
 
                 Spacer(Modifier.height(12.dp))
@@ -143,20 +153,11 @@ fun HookDialog(
                 }
 
                 Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "重新检测会重新读取 system_server 的最新上报。",
-                        fontSize = 10.sp,
-                        color = MiuixTheme.colorScheme.onBackgroundVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    TextButton(text = "重新检测", onClick = onRefresh)
-                }
+                Text(
+                    "重新检测会重新读取 system_server 的最新上报。",
+                    fontSize = 10.sp,
+                    color = MiuixTheme.colorScheme.onBackgroundVariant,
+                )
             }
         }
     }
