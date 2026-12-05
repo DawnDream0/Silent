@@ -47,8 +47,16 @@ data class AppInstance(
     val uid: Int,
     val pkg: String,
     val userId: Int,
+    val label: String = "",
+    val system: Boolean = false,
+    val version: String = "",
 ) {
-    fun toJson(): JSONObject = JSONObject().put("u", uid).put("p", pkg)
+    fun toJson(): JSONObject = JSONObject()
+        .put("u", uid)
+        .put("p", pkg)
+        .put("l", label)
+        .put("s", system)
+        .put("v", version)
 }
 
 /**
@@ -188,7 +196,16 @@ data class StatsSnapshot(
                     val uid = o.optInt("u")
                     val pkg = o.optString("p")
                     if (uid < 10_000 || pkg.isEmpty()) continue
-                    out.add(AppInstance(uid, pkg, uid / 100_000))
+                    out.add(
+                        AppInstance(
+                            uid = uid,
+                            pkg = pkg,
+                            userId = uid / 100_000,
+                            label = o.optString("l"),
+                            system = o.optBoolean("s", false),
+                            version = o.optString("v"),
+                        ),
+                    )
                 }
                 out
             } catch (_: Throwable) {

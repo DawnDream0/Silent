@@ -286,6 +286,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Adds the dual app instances published by system_server to the local list. */
     private fun mergeInstances(current: List<AppEntry>): List<AppEntry> {
         val app = getApplication<Application>()
+        val pm = app.packageManager
         val raw = Settings.Global.getString(app.contentResolver, Keys.SETTINGS_APPS)
         val instances = StatsSnapshot.instancesFromJson(raw)
         if (instances.isEmpty()) return current
@@ -296,15 +297,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         for (instance in instances) {
             if (!known.add(instance.uid)) continue
             val main = byPkg[instance.pkg]
-            val label = main?.label ?: instance.pkg
+            val pmInfo = runCatching {
+                pm.getApplicationInfo(instance.pkg, PackageManager.ApplicationInfoFlags.of(0))
+            }.getOrNull()
+            val pmLabel = pmInfo?.let {
+                runCatching { it.loadLabel(pm).toString() }.getOrNull()
+            }?.takeIf { it.isNotBlank() && it != instance.pkg }
+            val mainLabel = main?.label?.takeIf {
+                it.isNotBlank() && it != main.pkg
+            }
+            val label = mainLabel
+                ?: pmLabel
+                ?: instance.label.takeIf { it.isNotBlank() && it != instance.pkg }
+                ?: instance.pkg
+            val pmSystem = pmInfo != null &&
+                (pmInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
             added.add(
                 AppEntry(
                     uid = instance.uid,
                     pkg = instance.pkg,
                     label = label,
                     userId = instance.userId,
-                    system = main?.system ?: false,
-                    version = main?.version ?: "",
+                    system = main?.system == true || instance.system || pmSystem,
+                    version = main?.version ?: instance.version,
                 ),
             )
         }

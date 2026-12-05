@@ -23,7 +23,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -126,16 +125,15 @@ private fun HeroCard(
 ) {
     val context = LocalContext.current
     val shape = RoundedCornerShape(26.dp)
-    val brush = Brush.linearGradient(
+    val brush = Brush.verticalGradient(
         colors = listOf(
-            MiuixTheme.colorScheme.primary.copy(alpha = 0.34f),
+            MiuixTheme.colorScheme.primary.copy(alpha = 0.30f),
             MiuixTheme.colorScheme.surface,
         ),
     )
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .shadow(10.dp, shape)
             .clip(shape)
             .background(brush)
             .padding(18.dp),

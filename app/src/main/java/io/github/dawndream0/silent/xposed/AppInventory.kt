@@ -1,6 +1,7 @@
 package io.github.dawndream0.silent.xposed
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.provider.Settings
 import android.util.Log
@@ -66,7 +67,7 @@ internal class AppInventory(
                 val uid = info.applicationInfo?.uid ?: continue
                 if (uid < FirstApp.Uid || !seenUids.add(uid)) continue
                 val pkg = info.packageName ?: continue
-                array.put(JSONObject().put("u", uid).put("p", pkg))
+                array.put(appJson(pm, info, uid, pkg))
                 count++
                 if (permApps < MAX_PERM_APPS) {
                     val granted = grantedDangerous(pm, info)
@@ -188,6 +189,28 @@ internal class AppInventory(
 
     private val dangerous = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
+    private fun appJson(
+        pm: android.content.pm.PackageManager,
+        info: PackageInfo,
+        uid: Int,
+        pkg: String,
+    ): JSONObject = JSONObject()
+        .put("u", uid)
+        .put("p", pkg)
+        .put("l", appLabel(pm, info))
+        .put("s", isSystemApp(info))
+        .put("v", info.versionName.orEmpty())
+
+    private fun appLabel(
+        pm: android.content.pm.PackageManager,
+        info: PackageInfo,
+    ): String = runCatching {
+        info.applicationInfo?.loadLabel(pm)?.toString().orEmpty()
+    }.getOrDefault("")
+
+    private fun isSystemApp(info: PackageInfo): Boolean =
+        ((info.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_SYSTEM) != 0
+
     private fun packagesOfUser(
         pm: android.content.pm.PackageManager,
         flags: Any?,
@@ -238,7 +261,12 @@ internal class AppInventory(
             val clone = packageInfoAsUser(pm, pkg, flags, 999) ?: continue
             val uid = clone.applicationInfo?.uid ?: continue
             if (uid < FirstApp.Uid || !seenUids.add(uid)) continue
-            array.put(JSONObject().put("u", uid).put("p", pkg))
+            val json = appJson(pm, clone, uid, pkg)
+            if (json.optString("l").isBlank() || json.optString("l") == pkg) {
+                json.put("l", appLabel(pm, info).ifBlank { pkg })
+            }
+            if (!json.optBoolean("s") && isSystemApp(info)) json.put("s", true)
+            array.put(json)
             count++
             if (permApps < MAX_PERM_APPS) {
                 val granted = grantedDangerous(pm, clone)
