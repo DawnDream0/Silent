@@ -13,10 +13,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.github.dawndream0.silent.R
 import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
 import top.yukonga.miuix.kmp.basic.FloatingNavigationBarItem
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -84,19 +82,19 @@ fun AppRoot(vm: MainViewModel) {
                     FloatingNavigationBarItem(
                         selected = tab == 0,
                         onClick = { tab = 0 },
-                        icon = vectorResource(R.drawable.ic_nav_home),
+                        icon = NavIcons.Home,
                         label = "首页",
                     )
                     FloatingNavigationBarItem(
                         selected = tab == 1,
                         onClick = { tab = 1 },
-                        icon = vectorResource(R.drawable.ic_nav_apps),
+                        icon = NavIcons.Apps,
                         label = "应用",
                     )
                     FloatingNavigationBarItem(
                         selected = tab == 2,
                         onClick = { tab = 2 },
-                        icon = vectorResource(R.drawable.ic_nav_config),
+                        icon = NavIcons.Config,
                         label = "配置",
                     )
                 }
