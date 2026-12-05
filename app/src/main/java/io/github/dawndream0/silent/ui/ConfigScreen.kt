@@ -26,9 +26,10 @@ import io.github.dawndream0.silent.core.BlockEvent
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -166,7 +167,7 @@ fun ConfigScreen(
                     color = MiuixTheme.colorScheme.onBackgroundVariant,
                 )
                 Spacer(Modifier.height(6.dp))
-                TextButton(text = "立即还原", onClick = { vm.restoreAll() })
+                ActionButton(text = "还原配置", onClick = { vm.restoreAll() })
             }
         }
 
@@ -183,9 +184,10 @@ fun ConfigScreen(
                 if (state.hotReloading) {
                     Text("正在热重载…", fontSize = 12.sp)
                 } else {
-                    TextButton(
-                        text = "立即热重载 system_server",
+                    ActionButton(
+                        text = "热重载",
                         onClick = { vm.hotReloadSystemServer() },
+                        enabled = state.connected,
                     )
                 }
                 val result = state.hotReloadResult
@@ -206,7 +208,7 @@ fun ConfigScreen(
                     color = MiuixTheme.colorScheme.onBackgroundVariant,
                 )
                 Spacer(Modifier.height(6.dp))
-                TextButton(text = "重置统计", onClick = { vm.resetStats() })
+                ActionButton(text = "重置统计", onClick = { vm.resetStats() })
             }
         }
 
@@ -222,7 +224,7 @@ fun ConfigScreen(
                         color = MiuixTheme.colorScheme.onBackgroundVariant,
                     )
                     Spacer(Modifier.height(6.dp))
-                    TextButton(text = "清除记录", onClick = { vm.clearCrash() })
+                    ActionButton(text = "清除记录", onClick = { vm.clearCrash() })
                 }
             }
         }
@@ -245,6 +247,27 @@ fun ConfigScreen(
             color = MiuixTheme.colorScheme.onBackgroundVariant,
             modifier = Modifier.padding(top = 4.dp),
         )
+    }
+}
+
+@Composable
+private fun ActionButton(
+    text: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+) {
+    Button(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        enabled = enabled,
+        minHeight = 42.dp,
+        cornerRadius = 12.dp,
+        colors = ButtonDefaults.buttonColors(
+            color = MiuixTheme.colorScheme.primary,
+            contentColor = MiuixTheme.colorScheme.onPrimary,
+        ),
+    ) {
+        Text(text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
     }
 }
 

@@ -1,10 +1,12 @@
 package io.github.dawndream0.silent.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,11 +29,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.drawable.toBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Switch
@@ -191,20 +200,47 @@ private val avatarPalette = listOf(
 
 @Composable
 fun AppAvatar(label: String, pkg: String, size: Dp = 42.dp) {
-    val color = avatarPalette[(pkg.hashCode() and 0x7fffffff) % avatarPalette.size]
-    Box(
-        modifier = Modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(color),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label.take(1).uppercase(),
-            color = Color.White,
-            fontSize = (size.value * 0.4f).sp,
-            fontWeight = FontWeight.Medium,
+    val context = LocalContext.current
+    val icon by produceState<ImageBitmap?>(initialValue = null, pkg) {
+        value = if (pkg.isBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    context.packageManager
+                        .getApplicationIcon(pkg)
+                        .toBitmap(width = 128, height = 128)
+                        .asImageBitmap()
+                }.getOrNull()
+            }
+        }
+    }
+    val bitmap = icon
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap,
+            contentDescription = label,
+            modifier = Modifier
+                .size(size)
+                .clip(RoundedCornerShape(size * 0.24f)),
+            contentScale = ContentScale.Crop,
         )
+    } else {
+        val color = avatarPalette[(pkg.hashCode() and 0x7fffffff) % avatarPalette.size]
+        Box(
+            modifier = Modifier
+                .size(size)
+                .clip(RoundedCornerShape(size * 0.24f))
+                .background(color),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label.take(1).uppercase(),
+                color = Color.White,
+                fontSize = (size.value * 0.4f).sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
     }
 }
 

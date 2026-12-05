@@ -3,7 +3,6 @@ package io.github.dawndream0.silent.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -14,11 +13,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.dawndream0.silent.R
+import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
+import top.yukonga.miuix.kmp.basic.FloatingNavigationBarItem
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
-import top.yukonga.miuix.kmp.basic.TabRow
 import top.yukonga.miuix.kmp.basic.TextButton
 
 @Composable
@@ -76,6 +78,30 @@ fun AppRoot(vm: MainViewModel) {
                 },
             )
         },
+        bottomBar = {
+            if (detailUid == null && !rankingOpen) {
+                FloatingNavigationBar {
+                    FloatingNavigationBarItem(
+                        selected = tab == 0,
+                        onClick = { tab = 0 },
+                        icon = vectorResource(R.drawable.ic_nav_home),
+                        label = "首页",
+                    )
+                    FloatingNavigationBarItem(
+                        selected = tab == 1,
+                        onClick = { tab = 1 },
+                        icon = vectorResource(R.drawable.ic_nav_apps),
+                        label = "应用",
+                    )
+                    FloatingNavigationBarItem(
+                        selected = tab == 2,
+                        onClick = { tab = 2 },
+                        icon = vectorResource(R.drawable.ic_nav_config),
+                        label = "配置",
+                    )
+                }
+            }
+        },
     ) { inner ->
         Column(
             Modifier
@@ -83,14 +109,6 @@ fun AppRoot(vm: MainViewModel) {
                 .fillMaxSize(),
         ) {
             if (detailUid == null && !rankingOpen) {
-                TabRow(
-                    tabs = listOf("首页", "应用", "配置"),
-                    selectedTabIndex = tab,
-                    onTabSelected = { tab = it },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                )
                 when (tab) {
                     0 -> HomeScreen(
                         state = state,

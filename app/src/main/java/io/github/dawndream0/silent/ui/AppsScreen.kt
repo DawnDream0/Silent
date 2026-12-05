@@ -51,17 +51,17 @@ fun AppsScreen(
     val statsByUid = remember(state.stats) {
         state.stats?.apps?.associateBy { it.uid }.orEmpty()
     }
+    val activeFilter = filter.coerceIn(0, 2)
 
-    val filtered = remember(state.apps, state.policy, state.stats, query, filter, sort) {
+    val filtered = remember(state.apps, state.policy, state.stats, query, activeFilter, sort) {
         val base = state.apps.distinctBy { it.uid }.filter { app ->
             val matchesQuery = query.isBlank() ||
                 app.label.contains(query, ignoreCase = true) ||
                 app.pkg.contains(query, ignoreCase = true)
-            val matchesFilter = when (filter) {
-                1 -> !app.system
-                2 -> app.system
-                3 -> state.policy.apps[app.uid]?.isConfigured == true
-                else -> true
+            val matchesFilter = when (activeFilter) {
+                1 -> app.system
+                2 -> state.policy.apps[app.uid]?.isConfigured == true
+                else -> !app.system
             }
             matchesQuery && matchesFilter
         }
@@ -105,8 +105,8 @@ fun AppsScreen(
         )
 
         TabRow(
-            tabs = listOf("全部", "用户", "系统", "已配置"),
-            selectedTabIndex = filter,
+            tabs = listOf("用户", "系统", "已配置"),
+            selectedTabIndex = filter.coerceIn(0, 2),
             onTabSelected = onFilterChange,
             modifier = Modifier
                 .fillMaxWidth()
