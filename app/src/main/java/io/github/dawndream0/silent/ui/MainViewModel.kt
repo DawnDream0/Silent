@@ -266,16 +266,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return packages.mapNotNull { pi ->
             val ai = pi.applicationInfo ?: return@mapNotNull null
             if (pi.packageName == app.packageName) return@mapNotNull null
-            if (ai.uid < 10_000) return@mapNotNull null
-            val label = runCatching { ai.loadLabel(pm).toString() }
+            val systemUid = ai.uid < 10_000
+            val rawLabel = runCatching { ai.loadLabel(pm).toString() }
                 .getOrDefault(pi.packageName)
                 .ifBlank { pi.packageName }
+            val label = if (systemUid) "系统 · $rawLabel" else rawLabel
             AppEntry(
                 uid = ai.uid,
                 pkg = pi.packageName,
                 label = label,
                 userId = ai.uid / 100_000,
-                system = (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0,
+                system = systemUid || (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0,
                 version = pi.versionName ?: "",
             )
         }.distinctBy { it.uid }

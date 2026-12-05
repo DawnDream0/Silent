@@ -189,13 +189,18 @@ internal class PolicyRepository(
         val packages = HashMap<Int, String>()
 
         for ((uid, policy) in snapshot.apps) {
-            if (uid < FirstApp.Uid) continue
+            val systemUid = uid < FirstApp.Uid
+            // Permissions and AppOps stay closed for system UIDs: they are shared by core
+            // services, so changing them could destabilise the whole system. Wake locks and
+            // alarms are still matched per tag by the hooks below.
+            if (!systemUid && policy.activePermissions.isNotEmpty()) {
+                states[uid] = policy.activePermissions
+            }
             // PackageManager may not be ready yet. Keep the permission map anyway: permission
             // checks carry the uid/permission directly and must not depend on package resolution.
-            if (policy.activePermissions.isNotEmpty()) states[uid] = policy.activePermissions
             val pkg = resolvePackage(uid) ?: policy.packageName.takeIf { it.isNotEmpty() } ?: continue
             packages[uid] = pkg
-            appIds.putIfAbsent(pkg, uid % PER_USER_RANGE)
+            if (!systemUid) appIds.putIfAbsent(pkg, uid % PER_USER_RANGE)
         }
 
         statesByUid = states
@@ -238,11 +243,19 @@ internal class PolicyRepository(
 
     fun shouldBlockWakeLock(uid: Int, tag: String): Boolean {
         val app = policyForUid(uid) ?: return false
+        // Never let a blanket switch take down every lock of a shared system UID. Individual
+        // tags are still allowed, and the UI marks them with the 【系统】 prefix.
+        if (uid < FirstApp.Uid) {
+            return tag.isNotEmpty() && tag in app.wakeLockTags
+        }
         return app.wakeLockBlocked || (tag.isNotEmpty() && tag in app.wakeLockTags)
     }
 
     fun shouldBlockAlarm(uid: Int, key: String): Boolean {
         val app = policyForUid(uid) ?: return false
+        if (uid < FirstApp.Uid) {
+            return key.isNotEmpty() && key in app.alarmTags
+        }
         return app.alarmBlocked || (key.isNotEmpty() && key in app.alarmTags)
     }
 

@@ -193,10 +193,11 @@ internal class StatsReporter(
     // -----------------------------------------------------------------------------------------
 
     fun observeWakeLock(uid: Int, tag: String, token: android.os.IBinder? = null) {
-        if (uid < FirstApp.Uid || tag.isEmpty()) return
+        if (uid <= 0 || tag.isEmpty()) return
         counters(uid).wakes.incrementAndGet()
+        val limit = wakeTagLimit(uid)
         val map = appItems(uid).wakeLocks
-        if (map.size < MAX_TAGS || map.containsKey(tag)) {
+        if (map.size < limit || map.containsKey(tag)) {
             val item = map.computeIfAbsent(tag) { Item() }
             item.count.incrementAndGet()
             item.lastAt = System.currentTimeMillis()
@@ -226,10 +227,18 @@ internal class StatsReporter(
     private fun itemOf(uid: Int, tag: String): Item? =
         appItems(uid).wakeLocks[tag]
 
+    /** System UIDs tend to use far more distinct tags than normal apps. */
+    private fun wakeTagLimit(uid: Int): Int =
+        if (uid < FirstApp.Uid) MAX_SYSTEM_TAGS else MAX_TAGS
+
+    private fun alarmTagLimit(uid: Int): Int =
+        if (uid < FirstApp.Uid) MAX_SYSTEM_ALARM_TAGS else MAX_ALARM_TAGS
+
     fun observeAlarm(uid: Int, key: String) {
-        if (uid < FirstApp.Uid || key.isEmpty()) return
+        if (uid <= 0 || key.isEmpty()) return
         val map = appItems(uid).alarms
-        if (map.size >= MAX_ALARM_TAGS && !map.containsKey(key)) return
+        val limit = alarmTagLimit(uid)
+        if (map.size >= limit && !map.containsKey(key)) return
         val item = map.computeIfAbsent(key) { Item() }
         item.count.incrementAndGet()
         item.lastAt = System.currentTimeMillis()
@@ -336,12 +345,12 @@ internal class StatsReporter(
     private fun restoreObservedTags(raw: String?) {
         val snapshot = StatsSnapshot.fromJson(raw) ?: return
         for (stat in snapshot.apps) {
-            if (stat.uid < FirstApp.Uid) continue
+            counters(stat.uid)
             val app = appItems(stat.uid)
-            stat.wakeLockTags.take(MAX_TAGS).forEach { tag ->
+            stat.wakeLockTags.take(wakeTagLimit(stat.uid)).forEach { tag ->
                 if (tag.name.isNotEmpty()) app.wakeLocks.computeIfAbsent(tag.name) { Item() }
             }
-            stat.alarmTags.take(MAX_ALARM_TAGS).forEach { tag ->
+            stat.alarmTags.take(alarmTagLimit(stat.uid)).forEach { tag ->
                 if (tag.name.isNotEmpty()) app.alarms.computeIfAbsent(tag.name) { Item() }
             }
         }
@@ -411,8 +420,8 @@ internal class StatsReporter(
                     permissions = entry.value.permissions.get(),
                     appOps = entry.value.appOps.get(),
                     lastAt = entry.value.lastAt,
-                    wakeLockTags = top(item?.wakeLocks, MAX_TAGS),
-                    alarmTags = top(item?.alarms, MAX_ALARM_TAGS),
+                    wakeLockTags = top(item?.wakeLocks, wakeTagLimit(entry.key)),
+                    alarmTags = top(item?.alarms, alarmTagLimit(entry.key)),
                 )
             }
             .toList()
@@ -453,9 +462,11 @@ internal class StatsReporter(
             items.keys.retainAll(keep)
             return
         }
-        for (app in items.values) {
-            if (app.wakeLocks.size > MAX_TAGS * 2) drop(app.wakeLocks, MAX_TAGS)
-            if (app.alarms.size > MAX_ALARM_TAGS * 2) drop(app.alarms, MAX_ALARM_TAGS)
+        for ((uid, app) in items) {
+            val wlLimit = wakeTagLimit(uid)
+            val alarmLimit = alarmTagLimit(uid)
+            if (app.wakeLocks.size > wlLimit * 2) drop(app.wakeLocks, wlLimit)
+            if (app.alarms.size > alarmLimit * 2) drop(app.alarms, alarmLimit)
         }
     }
 
@@ -473,10 +484,12 @@ internal class StatsReporter(
         private const val MAX_HOLDS = 4096
         private const val MAX_TAGS = 15
         private const val MAX_ALARM_TAGS = 8
+        private const val MAX_SYSTEM_TAGS = 40
+        private const val MAX_SYSTEM_ALARM_TAGS = 24
     }
 }
 
-/** Uid threshold below which we never touch anything. */
+/** Android's first application UID; UIDs below it are system/shared UIDs. */
 internal object FirstApp {
     const val Uid = 10_000
 }

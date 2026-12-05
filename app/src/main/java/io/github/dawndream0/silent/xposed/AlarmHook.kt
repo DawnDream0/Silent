@@ -214,15 +214,19 @@ internal object AlarmHook {
 
     private fun uidOf(alarm: Any?): Int? {
         if (alarm == null) return null
+        var systemUid: Int? = null
         for (field in uidFields) {
             try {
                 val value = field.getInt(alarm)
+                // Prefer the owning application uid when system_server creates an alarm on behalf
+                // of an app. Only fall back to the system uid when both fields are system-owned.
                 if (value >= FirstApp.Uid) return value
+                if (value >= 0 && systemUid == null) systemUid = value
             } catch (_: Throwable) {
                 // try the next field
             }
         }
-        return null
+        return systemUid
     }
 
     /** Kept for logging/debug: the package the alarm was scheduled by. */

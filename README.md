@@ -7,8 +7,8 @@ Silent 在 `system_server` 里拦截应用行为，不改系统权限数据库�
 ## 功能
 
 - **模块层权限**：Hook framework 权限检查，任意保护级别都可设为允许 / 拒绝 / 忽略；不使用系统 `grantRuntimePermission` / `revokeRuntimePermission`，撤销权限不会杀进程。
-- **唤醒锁拦截**：按应用（uid）与 tag 拦截 `PowerManagerService` 的 acquire；系统锁（`uid < 10000`）直接放行。
-- **定时任务拦截**：在 `AlarmManagerService` 的排程与投递两处拦截；支持「拦截全部」和按 `TYPE · tag` 分组。
+- **唤醒锁拦截**：按应用（uid）与 tag 拦截 `PowerManagerService` 的 acquire；系统 UID 也会采集，但只支持按标签拦截，列表中以「系统」/「【系统】」标记，避免误关整组系统锁。
+- **定时任务拦截**：在 `AlarmManagerService` 的排程与投递两处拦截；支持「拦截全部」和按 `TYPE · tag` 分组；系统 UID 同样只支持按标签拦截。
 - **分身独立**：策略按 `uid/<uid>/…` 存储，主应用与分身互不影响。
 - **统计与诊断**：拦截排行、唤醒次数、Hook 锚点、权限运行时诊断、上次崩溃记录。
 
@@ -55,7 +55,7 @@ export JAVA_HOME=/path/to/jdk21
 - 「拒绝」只影响 framework 权限检查，应用未处理 `SecurityException` 时会自行崩溃。
 - 停用模块后权限立即恢复，但「忽略」写入的 AppOps 记录会保留，需在应用内还原。
 - 只覆盖经过 framework / `system_server` 的检查；`INTERNET` 等安装期权限与 native 层校验无法拦截。
-- 系统应用（`uid < 10000`）不参与唤醒锁与闹钟拦截。
+- 系统 UID（`uid < 10000`）参与唤醒锁与闹钟采集，但只支持按标签拦截；界面会用「系统」/「【系统】」标记，且不提供「拦截全部」，避免误关系统服务。系统 UID 的权限与 AppOps 不在界面开放。
 
 ## 版本
 

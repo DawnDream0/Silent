@@ -127,8 +127,10 @@ fun StatsScreen(state: UiState) {
                 RankRow(
                     rank = index + 1,
                     stat = stat,
-                    label = state.apps.firstOrNull { it.uid == stat.uid }?.label ?: stat.pkg,
+                    label = state.apps.firstOrNull { it.uid == stat.uid }?.label
+                        ?: if (stat.uid < 10_000) "系统 UID ${stat.uid}" else stat.pkg,
                     dual = state.apps.firstOrNull { it.uid == stat.uid }?.dual == true,
+                    system = stat.uid < 10_000,
                     max = maxBlocked,
                 )
             }
@@ -163,6 +165,7 @@ private fun RankRow(
     stat: AppStat,
     label: String,
     dual: Boolean,
+    system: Boolean,
     max: Long,
 ) {
     val blocked = blockedOf(stat)
@@ -202,6 +205,10 @@ private fun RankRow(
                     if (dual) {
                         Spacer(Modifier.width(5.dp))
                         Badge("分身")
+                    }
+                    if (system) {
+                        Spacer(Modifier.width(5.dp))
+                        Badge("系统")
                     }
                 }
                 Spacer(Modifier.height(5.dp))
@@ -273,8 +280,9 @@ private fun EventRow(event: BlockEvent) {
             ) {
                 Text(event.pkg, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (event.detail.isNotEmpty()) {
+                    val prefix = if (event.uid < 10_000) "【系统】" else ""
                     Text(
-                        event.detail,
+                        prefix + event.detail,
                         fontSize = 10.sp,
                         color = MiuixTheme.colorScheme.onBackgroundVariant,
                         maxLines = 1,

@@ -34,6 +34,7 @@ fun AppDetailScreen(state: UiState, vm: MainViewModel, uid: Int) {
     val policy = state.policy.apps[uid]
     val detail = state.detail?.takeIf { it.uid == uid }
     val stat = state.stats?.apps?.firstOrNull { it.uid == uid }
+    val systemUid = uid in 0 until 10_000
 
     Column(
         modifier = Modifier
@@ -59,7 +60,7 @@ fun AppDetailScreen(state: UiState, vm: MainViewModel, uid: Int) {
                             Spacer(Modifier.width(6.dp))
                             Badge("分身")
                         }
-                        if (app?.system == true) {
+                        if (app?.system == true || systemUid) {
                             Spacer(Modifier.width(6.dp))
                             Badge("系统", MiuixTheme.colorScheme.onBackgroundVariant)
                         }
@@ -78,7 +79,14 @@ fun AppDetailScreen(state: UiState, vm: MainViewModel, uid: Int) {
             }
         }
 
-        if (app?.system == true) {
+        if (systemUid) {
+            StatusCard(
+                "这是系统 UID（${app?.pkg ?: "系统服务"}）。为避免影响系统稳定性：" +
+                    "这里只开放唤醒锁/定时器的按标签拦截，不提供「拦截全部」，也不修改权限与 AppOps。" +
+                    "带「【系统】」前缀的项请逐项确认后再开启。",
+                ok = false,
+            )
+        } else if (app?.system == true) {
             StatusCard(
                 "这是系统应用。修改它的权限或唤醒行为可能影响系统稳定性，请只在明确知道后果时操作。",
                 ok = false,
@@ -120,10 +128,11 @@ fun AppDetailScreen(state: UiState, vm: MainViewModel, uid: Int) {
                     Text("最近拦截", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     Spacer(Modifier.height(6.dp))
                     events.take(6).forEach { event ->
+                        val systemPrefix = if (systemUid) "【系统】" else ""
                         Text(
                             when (event.kind) {
-                                "wl" -> "唤醒锁 · ${event.detail}"
-                                "alarm" -> "定时器 · ${AlarmTag.label(event.detail)}"
+                                "wl" -> "唤醒锁 · $systemPrefix${event.detail}"
+                                "alarm" -> "定时器 · $systemPrefix${AlarmTag.label(event.detail)}"
                                 "perm" -> "权限 · ${event.detail}"
                                 else -> "特殊访问 · ${event.detail}"
                             },
@@ -140,51 +149,83 @@ fun AppDetailScreen(state: UiState, vm: MainViewModel, uid: Int) {
         // 唤醒锁
         // -------------------------------------------------------------------------------------
         SectionTitle("唤醒锁")
-        SwitchRow(
-            title = "拦截全部唤醒锁",
-            subtitle = "阻止该实例在 PowerManagerService 中获取任何 WakeLock。",
-            checked = policy?.wakeLockBlocked == true,
-            enabled = state.connected,
-        ) { vm.setWakeLock(uid, app?.pkg ?: "", it) }
+        if (!systemUid) {
+            SwitchRow(
+                title = "拦截全部唤醒锁",
+                subtitle = "阻止该实例在 PowerManagerService 中获取任何 WakeLock。",
+                checked = policy?.wakeLockBlocked == true,
+                enabled = state.connected,
+            ) { vm.setWakeLock(uid, app?.pkg ?: "", it) }
+        } else {
+            Text(
+                "系统 UID 不提供「拦截全部」，避免一次关闭该 UID 下所有系统服务的锁；请只打开下方明确标记的标签。",
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+                color = MiuixTheme.colorScheme.onBackgroundVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
 
         ItemListCard(
-            title = "按标签拦截",
+            title = if (systemUid) "按标签拦截（系统项已标记）" else "按标签拦截",
             items = stat?.wakeLockTags ?: emptyList(),
-            coveredByAll = policy?.wakeLockBlocked == true,
+            coveredByAll = !systemUid && policy?.wakeLockBlocked == true,
             blockedNames = policy?.wakeLockTags ?: emptySet(),
             onToggle = { tag, on -> vm.setWakeLockTag(uid, app?.pkg ?: "", tag, on) },
-            labelOf = { it },
+            labelOf = { tag -> if (systemUid) "【系统】$tag" else tag },
             enabled = state.connected,
-            emptyHint = "尚未采集到唤醒锁。模块注入 system_server 后，实例每申请一次锁就会出现在这里。",
+            emptyHint = if (systemUid) {
+                "尚未采集到系统唤醒锁。模块注入 system_server 后，该 UID 的每次申请都会出现在这里。"
+            } else {
+                "尚未采集到唤醒锁。模块注入 system_server 后，实例每申请一次锁就会出现在这里。"
+            },
         )
 
         // -------------------------------------------------------------------------------------
         // 定时器
         // -------------------------------------------------------------------------------------
         SectionTitle("定时任务")
-        SwitchRow(
-            title = "拦截全部定时任务",
-            subtitle = "阻止 AlarmManager 排程，并在投递前丢弃已排程闹钟。",
-            checked = policy?.alarmBlocked == true,
-            enabled = state.connected,
-        ) { vm.setAlarm(uid, app?.pkg ?: "", it) }
+        if (!systemUid) {
+            SwitchRow(
+                title = "拦截全部定时任务",
+                subtitle = "阻止 AlarmManager 排程，并在投递前丢弃已排程闹钟。",
+                checked = policy?.alarmBlocked == true,
+                enabled = state.connected,
+            ) { vm.setAlarm(uid, app?.pkg ?: "", it) }
+        } else {
+            Text(
+                "系统 UID 不提供「拦截全部」，避免一次关闭该 UID 下所有系统闹钟；请只打开下方明确标记的分组。",
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+                color = MiuixTheme.colorScheme.onBackgroundVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
 
         ItemListCard(
-            title = "按闹钟分组拦截",
+            title = if (systemUid) "按闹钟分组拦截（系统项已标记）" else "按闹钟分组拦截",
             items = stat?.alarmTags ?: emptyList(),
             blockedNames = policy?.alarmTags ?: emptySet(),
-            coveredByAll = policy?.alarmBlocked == true,
+            coveredByAll = !systemUid && policy?.alarmBlocked == true,
             onToggle = { key, on -> vm.setAlarmTag(uid, app?.pkg ?: "", key, on) },
-            labelOf = { AlarmTag.label(it) },
+            labelOf = { key ->
+                val label = AlarmTag.label(key)
+                if (systemUid) "【系统】$label" else label
+            },
             enabled = state.connected,
-            emptyHint = "尚未采集到闹钟。分组依据是闹钟类型 + statsTag。",
+            emptyHint = if (systemUid) {
+                "尚未采集到系统闹钟。分组依据是闹钟类型 + statsTag。"
+            } else {
+                "尚未采集到闹钟。分组依据是闹钟类型 + statsTag。"
+            },
         )
 
         // -------------------------------------------------------------------------------------
         // 权限
         // -------------------------------------------------------------------------------------
-        SectionTitle("权限（该应用申请的全部权限）")
-        Text(
+        if (!systemUid) {
+            SectionTitle("权限（该应用申请的全部权限）")
+            Text(
             "权限完全在模块层处理，不调用系统 grant / revoke，因此任何保护级别的权限都能生效，也不会因为撤销权限杀掉应用。" +
                 "点任意一行展开选项：「允许」强制返回已授予；「拒绝」强制返回拒绝；「忽略」只对存在 AppOps 映射的权限出现，" +
                 "模块层直接拒绝权限检查，同时把 AppOps 置为忽略，避免 HyperOS 上 AppOps 未兜住时变成实际放行；「默认」交还给系统。注意：INTERNET、WAKE_LOCK 这类普通权限系统不在运行时检查，" +
@@ -263,6 +304,7 @@ fun AppDetailScreen(state: UiState, vm: MainViewModel, uid: Int) {
                 ),
                 enabled = state.connected,
             ) { vm.setAppOp(uid, app?.pkg ?: detail.pkg, op.op, it) }
+        }
         }
 
         SectionTitle("恢复")

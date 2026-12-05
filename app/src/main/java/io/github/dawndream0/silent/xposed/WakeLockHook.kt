@@ -141,12 +141,10 @@ internal object WakeLockHook {
         tag: String,
         token: IBinder?,
     ): Int? {
-        if (tag.isEmpty()) return null
+        if (uid == null || tag.isEmpty()) return null
 
-        // System owned locks are never touched: AlarmManager delivery locks are left alone, alarm
-        // blocking happens in AlarmManagerService instead of swallowing a PowerManager acquire.
-        if (uid == null || uid < FirstApp.Uid) return null
-
+        // System UIDs are observed as well. PolicyRepository only allows per-tag blocking for
+        // them, so a system lock is never dropped by a blanket "block all" switch.
         stats.observeWakeLock(uid, tag, token)
         if (repo.shouldBlockWakeLock(uid, tag)) {
             // The caller records the dropped token but did not count the rejection; without this
