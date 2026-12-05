@@ -35,6 +35,7 @@ fun AppDetailScreen(state: UiState, vm: MainViewModel, uid: Int) {
     val detail = state.detail?.takeIf { it.uid == uid }
     val stat = state.stats?.apps?.firstOrNull { it.uid == uid }
     val systemUid = uid in 0 until 10_000
+    val coreSystemUid = uid in 0 until 1_000
 
     Column(
         modifier = Modifier
@@ -61,7 +62,11 @@ fun AppDetailScreen(state: UiState, vm: MainViewModel, uid: Int) {
                         }
                         if (app?.system == true || systemUid) {
                             Spacer(Modifier.width(6.dp))
-                            Badge("系统", MiuixTheme.colorScheme.onBackgroundVariant)
+                            Badge(
+                                "系统",
+                                if (coreSystemUid) Color(0xFFD9534F)
+                                else MiuixTheme.colorScheme.onBackgroundVariant,
+                            )
                         }
                     }
                     Text(

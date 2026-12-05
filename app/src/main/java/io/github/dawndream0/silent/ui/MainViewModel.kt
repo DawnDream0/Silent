@@ -270,7 +270,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val rawLabel = runCatching { ai.loadLabel(pm).toString() }
                 .getOrDefault(pi.packageName)
                 .ifBlank { pi.packageName }
-            val label = if (systemUid) "系统 · $rawLabel" else rawLabel
+            val label = rawLabel
             AppEntry(
                 uid = ai.uid,
                 pkg = pi.packageName,
@@ -296,7 +296,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         for (instance in instances) {
             if (!known.add(instance.uid)) continue
             val main = byPkg[instance.pkg]
-            val label = (main?.label ?: instance.pkg) + if (instance.userId == 999) " · 分身" else " · 用户${instance.userId}"
+            val label = main?.label ?: instance.pkg
             added.add(
                 AppEntry(
                     uid = instance.uid,

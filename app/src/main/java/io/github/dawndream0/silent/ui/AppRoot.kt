@@ -1,6 +1,9 @@
 package io.github.dawndream0.silent.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -10,26 +13,36 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
-import top.yukonga.miuix.kmp.basic.FloatingNavigationBarItem
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
+import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun AppRoot(vm: MainViewModel) {
@@ -85,7 +98,7 @@ fun AppRoot(vm: MainViewModel) {
                             .fillMaxWidth()
                             .windowInsetsTopHeight(WindowInsets.statusBars),
                     )
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(20.dp))
                 }
             } else {
                 SmallTopAppBar(
@@ -157,23 +170,23 @@ fun AppRoot(vm: MainViewModel) {
                         shadowElevation = 0.dp,
                         defaultWindowInsetsPadding = false,
                     ) {
-                        FloatingNavigationBarItem(
+                        NavItem(
                             selected = tab == 0,
-                            onClick = { tab = 0 },
                             icon = NavIcons.Home,
                             label = "首页",
+                            onClick = { tab = 0 },
                         )
-                        FloatingNavigationBarItem(
+                        NavItem(
                             selected = tab == 1,
-                            onClick = { tab = 1 },
                             icon = NavIcons.Apps,
                             label = "应用",
+                            onClick = { tab = 1 },
                         )
-                        FloatingNavigationBarItem(
+                        NavItem(
                             selected = tab == 2,
-                            onClick = { tab = 2 },
                             icon = NavIcons.Config,
                             label = "配置",
+                            onClick = { tab = 2 },
                         )
                     }
                 }
@@ -187,6 +200,46 @@ fun AppRoot(vm: MainViewModel) {
             updatedAt = state.stats?.timestamp ?: 0L,
             onRefresh = { vm.refreshNow() },
             onDismiss = { hooksOpen = false },
+        )
+    }
+}
+
+@Composable
+private fun NavItem(
+    selected: Boolean,
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val color = if (selected) MiuixTheme.colorScheme.primary
+    else MiuixTheme.colorScheme.onBackgroundVariant
+    Column(
+        modifier = Modifier
+            .width(68.dp)
+            .height(64.dp)
+            .selectable(
+                selected = selected,
+                onClick = onClick,
+                role = Role.Tab,
+                interactionSource = interactionSource,
+                indication = null,
+            ),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Image(
+            imageVector = icon,
+            contentDescription = label,
+            colorFilter = ColorFilter.tint(color),
+            modifier = Modifier.size(27.dp),
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = label,
+            color = color,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
         )
     }
 }
