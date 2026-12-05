@@ -284,9 +284,8 @@ private fun EventRow(event: BlockEvent) {
                     Text(
                         prefix + event.detail,
                         fontSize = 10.sp,
+                        lineHeight = 15.sp,
                         color = MiuixTheme.colorScheme.onBackgroundVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }

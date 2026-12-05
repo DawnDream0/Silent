@@ -47,14 +47,13 @@ fun AppDetailScreen(state: UiState, vm: MainViewModel, uid: Int) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 AppAvatar(app?.label ?: (detail?.pkg ?: ""), app?.pkg ?: "", size = 52.dp)
                 Spacer(Modifier.width(14.dp))
-                Column {
+                Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             app?.label ?: detail?.pkg ?: "未知应用",
                             fontSize = 18.sp,
                             fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
                         if (app?.dual == true) {
                             Spacer(Modifier.width(6.dp))
@@ -168,7 +167,10 @@ fun AppDetailScreen(state: UiState, vm: MainViewModel, uid: Int) {
 
         ItemListCard(
             title = if (systemUid) "按标签拦截（系统项已标记）" else "按标签拦截",
-            items = stat?.wakeLockTags ?: emptyList(),
+            items = mergeItemStats(
+                stat?.wakeLockTags ?: emptyList(),
+                policy?.wakeLockTags ?: emptySet(),
+            ),
             coveredByAll = !systemUid && policy?.wakeLockBlocked == true,
             blockedNames = policy?.wakeLockTags ?: emptySet(),
             onToggle = { tag, on -> vm.setWakeLockTag(uid, app?.pkg ?: "", tag, on) },
@@ -204,7 +206,10 @@ fun AppDetailScreen(state: UiState, vm: MainViewModel, uid: Int) {
 
         ItemListCard(
             title = if (systemUid) "按闹钟分组拦截（系统项已标记）" else "按闹钟分组拦截",
-            items = stat?.alarmTags ?: emptyList(),
+            items = mergeItemStats(
+                stat?.alarmTags ?: emptyList(),
+                policy?.alarmTags ?: emptySet(),
+            ),
             blockedNames = policy?.alarmTags ?: emptySet(),
             coveredByAll = !systemUid && policy?.alarmBlocked == true,
             onToggle = { key, on -> vm.setAlarmTag(uid, app?.pkg ?: "", key, on) },
@@ -383,6 +388,21 @@ private fun SmallStat(label: String, value: String, modifier: Modifier = Modifie
 private fun blockedTotal(stat: io.github.dawndream0.silent.core.AppStat?): Long =
     (stat?.wakeLocks ?: 0) + (stat?.alarms ?: 0) + (stat?.permissions ?: 0) + (stat?.appOps ?: 0)
 
+/**
+ * Observed tags can disappear from the snapshot after a stats reset or a module reload, while
+ * the per-tag policy is still stored. Keep configured tags visible with zero counters so a switch
+ * can be turned off even when the app has not produced new traffic yet.
+ */
+private fun mergeItemStats(observed: List<ItemStat>, configured: Set<String>): List<ItemStat> {
+    if (configured.isEmpty()) return observed
+    val seen = observed.mapTo(HashSet()) { it.name }
+    val missing = configured
+        .filterNot { it in seen }
+        .sorted()
+        .map { ItemStat(it) }
+    return observed + missing
+}
+
 private fun lastActive(at: Long): String {
     if (at <= 0) return "无"
     val age = (System.currentTimeMillis() - at).coerceAtLeast(0)
@@ -435,8 +455,7 @@ private fun ItemListCard(
                         Text(
                             labelOf(item.name),
                             fontSize = 13.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                            lineHeight = 18.sp,
                         )
                         Text(
                             "累计 ${item.count} 次" +

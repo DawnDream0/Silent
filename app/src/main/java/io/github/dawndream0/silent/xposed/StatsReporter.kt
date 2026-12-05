@@ -325,11 +325,17 @@ internal class StatsReporter(
         } catch (_: Throwable) {
             -1
         }
-        if (last == bootCount) return
         val previousStats = try {
             Settings.Global.getString(c.contentResolver, Keys.SETTINGS_STATS)
         } catch (_: Throwable) {
             null
+        }
+        if (last == bootCount) {
+            // Same boot (module hot reload / system_server restart): keep the tag catalog even
+            // though the in-memory counters are gone. Per-tag switches must stay usable without
+            // waiting for the app to acquire a lock again.
+            restoreObservedTags(previousStats)
+            return
         }
         try {
             Settings.Global.putInt(c.contentResolver, Keys.SETTINGS_STATS_BOOT, bootCount)
@@ -398,16 +404,22 @@ internal class StatsReporter(
             "checks=${permissionChecks.get()} policyHits=${permissionHits.get()}",
         )
 
-        val apps = perApp.entries
+        val candidates = perApp.entries
             .asSequence()
             .filter {
                 it.value.total() > 0 || (items[it.key]?.size() ?: 0) > 0 || configured(it.key)
             }
+            .toList()
+        val ranked = candidates
             .sortedWith(
                 compareByDescending<Map.Entry<Int, Counters>> { it.value.total() }
                     .thenByDescending { it.value.lastAt },
             )
             .take(MAX_APPS)
+        // Configured apps must reach the UI even when their counters were just reset and they
+        // fall out of the top-N ranking. Otherwise the detail page loses its per-tag switches.
+        val apps = (ranked + candidates.filter { configured(it.key) })
+            .distinctBy { it.key }
             .map { entry ->
                 val item = items[entry.key]
                 AppStat(
@@ -424,7 +436,6 @@ internal class StatsReporter(
                     alarmTags = top(item?.alarms, alarmTagLimit(entry.key)),
                 )
             }
-            .toList()
 
         val snapshot = StatsSnapshot(
             timestamp = System.currentTimeMillis(),

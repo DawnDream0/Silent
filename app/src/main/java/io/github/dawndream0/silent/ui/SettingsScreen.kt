@@ -172,7 +172,7 @@ fun SettingsScreen(state: UiState, vm: MainViewModel) {
         }
 
         Text(
-            "Silent ${context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.5.0"} · Apache-2.0 · 仅支持 Android 17 / HyperOS 4",
+            "Silent ${context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.5.1"} · Apache-2.0 · 仅支持 Android 17 / HyperOS 4",
             fontSize = 10.sp,
             color = MiuixTheme.colorScheme.onBackgroundVariant,
             modifier = Modifier.padding(top = 4.dp),
