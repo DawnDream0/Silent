@@ -542,6 +542,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Re-read the latest diagnostics/statistics snapshot, used by the Hook dialog. */
+    fun refreshNow() {
+        viewModelScope.launch { refreshStats() }
+    }
+
     private fun refreshPolicy() {
         val store = this.store
         if (store == null) {

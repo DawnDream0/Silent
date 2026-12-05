@@ -30,6 +30,8 @@ fun AppRoot(vm: MainViewModel) {
     var filter by rememberSaveable { mutableIntStateOf(0) }
     var sort by rememberSaveable { mutableIntStateOf(0) }
     var detailUid by rememberSaveable { mutableStateOf<Int?>(null) }
+    var rankingOpen by rememberSaveable { mutableStateOf(false) }
+    var hooksOpen by rememberSaveable { mutableStateOf(false) }
     // Hoisted here so opening an app detail page (or switching tabs) does not reset the list.
     val appsListState = rememberLazyListState()
 
@@ -37,24 +39,29 @@ fun AppRoot(vm: MainViewModel) {
         detailUid?.let { vm.openApp(it) }
     }
 
-    BackHandler(enabled = detailUid != null) {
-        detailUid = null
-        vm.closeApp()
+    val closePage = {
+        if (detailUid != null) {
+            detailUid = null
+            vm.closeApp()
+        } else {
+            rankingOpen = false
+        }
     }
 
-    val title = if (detailUid == null) {
-        "Silent"
-    } else {
-        state.apps.firstOrNull { it.uid == detailUid }?.label ?: "应用详情"
+    BackHandler(enabled = detailUid != null || rankingOpen) {
+        closePage()
     }
-    val subtitle = if (detailUid == null) {
-        if (state.connected) {
-            "${state.frameworkName} ${state.frameworkVersion} · API ${state.apiVersion}"
-        } else {
-            "未连接 LSPosed"
-        }
-    } else {
-        state.apps.firstOrNull { it.uid == detailUid }?.pkg.orEmpty()
+
+    val title = when {
+        detailUid != null -> state.apps.firstOrNull { it.uid == detailUid }?.label ?: "应用详情"
+        rankingOpen -> "详细排行"
+        else -> "Silent"
+    }
+    val subtitle = when {
+        detailUid != null -> state.apps.firstOrNull { it.uid == detailUid }?.pkg.orEmpty()
+        rankingOpen -> "唤醒与拦截排行"
+        state.connected -> "${state.frameworkName} ${state.frameworkVersion} · API ${state.apiVersion}"
+        else -> "未连接 LSPosed"
     }
 
     Scaffold(
@@ -63,11 +70,8 @@ fun AppRoot(vm: MainViewModel) {
                 title = title,
                 subtitle = subtitle,
                 navigationIcon = {
-                    if (detailUid != null) {
-                        TextButton(text = "返回", onClick = {
-                            detailUid = null
-                            vm.closeApp()
-                        })
+                    if (detailUid != null || rankingOpen) {
+                        TextButton(text = "返回", onClick = closePage)
                     }
                 },
             )
@@ -78,9 +82,9 @@ fun AppRoot(vm: MainViewModel) {
                 .padding(inner)
                 .fillMaxSize(),
         ) {
-            if (detailUid == null) {
+            if (detailUid == null && !rankingOpen) {
                 TabRow(
-                    tabs = listOf("应用", "统计", "设置"),
+                    tabs = listOf("首页", "应用", "配置"),
                     selectedTabIndex = tab,
                     onTabSelected = { tab = it },
                     modifier = Modifier
@@ -88,7 +92,11 @@ fun AppRoot(vm: MainViewModel) {
                         .padding(horizontal = 16.dp, vertical = 4.dp),
                 )
                 when (tab) {
-                    0 -> AppsScreen(
+                    0 -> HomeScreen(
+                        state = state,
+                        onOpenHooks = { hooksOpen = true },
+                    )
+                    1 -> AppsScreen(
                         state = state,
                         query = query,
                         onQueryChange = { query = it },
@@ -99,10 +107,13 @@ fun AppRoot(vm: MainViewModel) {
                         listState = appsListState,
                         onOpen = { detailUid = it },
                     )
-                    1 -> StatsScreen(state)
-                    else -> SettingsScreen(state, vm)
+                    else -> ConfigScreen(
+                        state = state,
+                        vm = vm,
+                        onOpenRanking = { rankingOpen = true },
+                    )
                 }
-            } else {
+            } else if (detailUid != null) {
                 val uid = detailUid
                 if (uid != null) {
                     // Do not key this page by policyRev: re-keying recreates rememberScrollState
@@ -110,7 +121,18 @@ fun AppRoot(vm: MainViewModel) {
                     // current state as a parameter, so normal recomposition is sufficient.
                     AppDetailScreen(state, vm, uid)
                 }
+            } else {
+                RankingScreen(state)
             }
         }
+    }
+
+    if (hooksOpen) {
+        HookDialog(
+            hooks = state.stats?.hooks.orEmpty(),
+            updatedAt = state.stats?.timestamp ?: 0L,
+            onRefresh = { vm.refreshNow() },
+            onDismiss = { hooksOpen = false },
+        )
     }
 }
