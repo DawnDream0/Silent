@@ -92,7 +92,7 @@ fun HomeScreen(state: UiState, onOpenHooks: () -> Unit) {
             when {
                 state.policyReady -> "已连接 · rev ${state.policyRev}"
                 state.policyError != null -> state.policyError!!
-                else -> "等待连接",
+                else -> "等待连接"
             },
         )
         InfoRow("统计心跳", heartbeatText(state.heartbeat))
