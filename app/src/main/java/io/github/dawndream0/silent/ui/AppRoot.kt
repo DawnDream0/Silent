@@ -142,32 +142,36 @@ fun AppRoot(vm: MainViewModel) {
             }
 
             if (isMain) {
-                FloatingNavigationBar(
+                Box(
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
+                        .fillMaxSize()
                         .navigationBarsPadding()
                         .padding(bottom = 12.dp),
-                    shadowElevation = 0.dp,
-                    defaultWindowInsetsPadding = false,
+                    contentAlignment = Alignment.BottomCenter,
                 ) {
-                    FloatingNavigationBarItem(
-                        selected = tab == 0,
-                        onClick = { tab = 0 },
-                        icon = NavIcons.Home,
-                        label = "首页",
-                    )
-                    FloatingNavigationBarItem(
-                        selected = tab == 1,
-                        onClick = { tab = 1 },
-                        icon = NavIcons.Apps,
-                        label = "应用",
-                    )
-                    FloatingNavigationBarItem(
-                        selected = tab == 2,
-                        onClick = { tab = 2 },
-                        icon = NavIcons.Config,
-                        label = "配置",
-                    )
+                    FloatingNavigationBar(
+                        shadowElevation = 0.dp,
+                        defaultWindowInsetsPadding = false,
+                    ) {
+                        FloatingNavigationBarItem(
+                            selected = tab == 0,
+                            onClick = { tab = 0 },
+                            icon = NavIcons.Home,
+                            label = "首页",
+                        )
+                        FloatingNavigationBarItem(
+                            selected = tab == 1,
+                            onClick = { tab = 1 },
+                            icon = NavIcons.Apps,
+                            label = "应用",
+                        )
+                        FloatingNavigationBarItem(
+                            selected = tab == 2,
+                            onClick = { tab = 2 },
+                            icon = NavIcons.Config,
+                            label = "配置",
+                        )
+                    }
                 }
             }
         }
