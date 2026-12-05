@@ -416,9 +416,13 @@ internal class StatsReporter(
                     .thenByDescending { it.value.lastAt },
             )
             .take(MAX_APPS)
-        // Configured apps must reach the UI even when their counters were just reset and they
-        // fall out of the top-N ranking. Otherwise the detail page loses its per-tag switches.
-        val apps = (ranked + candidates.filter { configured(it.key) })
+        // Configured apps and every app with a recorded tag catalog must reach the UI even when
+        // their counters were just reset and they fall out of the top-N ranking. Otherwise the
+        // detail page loses its per-tag switches until the app produces new traffic.
+        val forced = candidates.filter {
+            configured(it.key) || (items[it.key]?.size() ?: 0) > 0
+        }
+        val apps = (ranked + forced)
             .distinctBy { it.key }
             .map { entry ->
                 val item = items[entry.key]
