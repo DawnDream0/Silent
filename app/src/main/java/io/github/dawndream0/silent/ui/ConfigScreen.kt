@@ -45,19 +45,24 @@ fun ConfigScreen(
     val context = LocalContext.current
     val stats = state.stats
     val apps = stats?.apps.orEmpty()
+    val blockStats = state.policy.blockStatsEnabled
     val wakeRanked = apps
         .filter { it.wakes > 0 }
         .sortedWith(
             compareByDescending<AppStat> { it.wakes }
                 .thenByDescending { it.lastAt },
         )
-    val blockRanked = apps
-        .filter { blockedOf(it) > 0 }
-        .sortedWith(
-            compareByDescending<AppStat> { blockedOf(it) }
-                .thenByDescending { it.wakes }
-                .thenByDescending { it.lastAt },
-        )
+    val blockRanked = if (blockStats) {
+        apps
+            .filter { blockedOf(it) > 0 }
+            .sortedWith(
+                compareByDescending<AppStat> { blockedOf(it) }
+                    .thenByDescending { it.wakes }
+                    .thenByDescending { it.lastAt },
+            )
+    } else {
+        emptyList()
+    }
 
     Column(
         modifier = Modifier
@@ -82,14 +87,14 @@ fun ConfigScreen(
                 ) {
                     SquareStat(
                         "唤醒锁",
-                        stats?.wakeLocks ?: 0,
+                        if (blockStats) stats?.wakeLocks ?: 0 else null,
                         Modifier
                             .weight(1f)
                             .fillMaxHeight(),
                     )
                     SquareStat(
                         "定时器",
-                        stats?.alarms ?: 0,
+                        if (blockStats) stats?.alarms ?: 0 else null,
                         Modifier
                             .weight(1f)
                             .fillMaxHeight(),
@@ -101,14 +106,14 @@ fun ConfigScreen(
                 ) {
                     SquareStat(
                         "权限",
-                        stats?.permissions ?: 0,
+                        if (blockStats) stats?.permissions ?: 0 else null,
                         Modifier
                             .weight(1f)
                             .fillMaxHeight(),
                     )
                     SquareStat(
                         "特殊访问",
-                        stats?.appOps ?: 0,
+                        if (blockStats) stats?.appOps ?: 0 else null,
                         Modifier
                             .weight(1f)
                             .fillMaxHeight(),
@@ -128,7 +133,8 @@ fun ConfigScreen(
         }
 
         Text(
-            "唤醒锁 / 定时器计数会在结束充电或开机后清零，已采集的标签记录保留。",
+            "唤醒次数 / 持锁时间来自系统 BatteryStats（按充电周期统计）；拦截次数只有在「拦截记录（测试用）」开启后才累加，关闭时四项显示 —。" +
+                "应用列表改为手动刷新，前台打开时唤醒数据每 15 秒更新一次。",
             fontSize = 10.sp,
             color = MiuixTheme.colorScheme.onBackgroundVariant,
             modifier = Modifier.padding(horizontal = 4.dp),
@@ -151,10 +157,17 @@ fun ConfigScreen(
 
         SwitchRow(
             title = "统计与心跳",
-            subtitle = "通过 Settings.Global 发布计数器，首页和这里据此显示运行状态。",
+            subtitle = "仅在前台打开或手动刷新时读取系统 BatteryStats 并发布快照，不在后台周期写入。",
             checked = state.policy.statsEnabled,
             enabled = state.connected,
         ) { vm.setStatsEnabled(it) }
+
+        SwitchRow(
+            title = "拦截记录（测试用）",
+            subtitle = "开启后记录模块拒绝次数与最近拦截，并显示被拒申请的标签；关闭后 Hook 路径不再累加。系统唤醒次数/持锁时间来自 BatteryStats，不受此开关影响；被拒申请本身不会进入 BatteryStats。",
+            checked = state.policy.blockStatsEnabled,
+            enabled = state.connected,
+        ) { vm.setBlockStatsEnabled(it) }
 
         val configured = state.policy.apps.values.count { it.isConfigured }
         Card(insideMargin = PaddingValues(12.dp)) {
@@ -202,7 +215,7 @@ fun ConfigScreen(
             Column {
                 Text("统计数据", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Text(
-                    "清空唤醒、拦截、权限和事件计数；不会删除任何应用配置。",
+                    "清空模块拦截计数、最近拦截和事件，并把当前系统 BatteryStats 记为基线；之后唤醒/持锁显示的是重置后的增量，系统原始累计值不会被删除。不会删除任何应用配置。",
                     fontSize = 11.sp,
                     lineHeight = 16.sp,
                     color = MiuixTheme.colorScheme.onBackgroundVariant,
@@ -230,9 +243,9 @@ fun ConfigScreen(
         }
 
         SectionTitle("最近事件")
-        if (stats == null || stats.events.isEmpty()) {
+        if (stats == null || !blockStats || stats.events.isEmpty()) {
             Text(
-                "暂无事件",
+                if (!blockStats) "拦截记录已关闭，开启后这里会显示最近拦截事件" else "暂无事件",
                 fontSize = 12.sp,
                 color = MiuixTheme.colorScheme.onBackgroundVariant,
                 modifier = Modifier.padding(horizontal = 4.dp),
@@ -272,7 +285,7 @@ private fun ActionButton(
 }
 
 @Composable
-private fun SquareStat(label: String, value: Long, modifier: Modifier = Modifier) {
+private fun SquareStat(label: String, value: Long?, modifier: Modifier = Modifier) {
     Card(modifier = modifier, insideMargin = PaddingValues(9.dp)) {
         Column(
             modifier = Modifier.fillMaxSize(),
@@ -281,7 +294,7 @@ private fun SquareStat(label: String, value: Long, modifier: Modifier = Modifier
             Text(label, fontSize = 9.sp, color = MiuixTheme.colorScheme.onBackgroundVariant)
             Spacer(Modifier.height(2.dp))
             Text(
-                formatCount(value),
+                value?.let { formatCount(it) } ?: "—",
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -307,7 +320,12 @@ private fun RankingSummaryCard(
             Spacer(Modifier.height(3.dp))
             RankingMiniSection("唤醒", wakeRanked, state) { it.wakes }
             Spacer(Modifier.height(4.dp))
-            RankingMiniSection("拦截", blockRanked, state) { blockedOf(it) }
+            RankingMiniSection(
+                "拦截",
+                blockRanked,
+                state,
+                emptyText = if (state.policy.blockStatsEnabled) "暂无" else "记录已关闭",
+            ) { blockedOf(it) }
             Spacer(Modifier.weight(1f))
             Text(
                 "查看详细排行 ›",
@@ -323,11 +341,12 @@ private fun RankingMiniSection(
     title: String,
     ranked: List<AppStat>,
     state: UiState,
+    emptyText: String = "暂无",
     valueOf: (AppStat) -> Long,
 ) {
     Text(title, fontSize = 9.sp, color = MiuixTheme.colorScheme.onBackgroundVariant)
     if (ranked.isEmpty()) {
-        Text("暂无", fontSize = 9.sp, color = MiuixTheme.colorScheme.onBackgroundVariant)
+        Text(emptyText, fontSize = 9.sp, color = MiuixTheme.colorScheme.onBackgroundVariant)
         return
     }
     ranked.take(3).forEachIndexed { index, stat ->

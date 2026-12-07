@@ -26,11 +26,14 @@ internal object PermissionHook {
     private class Target(val className: String, vararg val methods: String)
 
     private val TARGETS = listOf(
+        // HyperOS 4's real implementation. Prefer one funnel over hooking every forwarding
+        // layer (PermissionManagerService, PackageManagerService, ComputerEngine, AMS, WMS ...).
         Target(
             "com.android.server.permission.access.permission.PermissionService",
             "checkPermission",
             "checkUidPermission",
         ),
+        // Fallback for AOSP-like builds where the access-service layer is absent.
         Target(
             "com.android.server.pm.permission.PermissionManagerService",
             "checkPermission",
@@ -41,32 +44,7 @@ internal object PermissionHook {
             "checkPermission",
             "checkUidPermission",
         ),
-        Target(
-            "com.android.server.pm.PackageManagerService",
-            "checkPermission",
-            "checkUidPermission",
-        ),
-        Target(
-            "com.android.server.pm.IPackageManagerBase",
-            "checkPermission",
-            "checkUidPermission",
-        ),
-        Target(
-            "com.android.server.pm.ComputerEngine",
-            "checkUidPermission",
-        ),
-        Target(
-            "com.android.server.am.ActivityManagerService",
-            "checkPermission",
-        ),
-        Target(
-            "com.android.server.am.ActivityManagerStructured",
-            "checkPermission",
-        ),
-        Target(
-            "com.android.server.wm.ActivityTaskManagerService",
-            "checkPermission",
-        ),
+        // Last-resort static funnel used by ContextImpl/ActivityManager callers.
         Target(
             "android.app.ActivityManager",
             "checkComponentPermission",
@@ -80,11 +58,11 @@ internal object PermissionHook {
         repo: PolicyRepository,
         stats: StatsReporter,
     ): Boolean {
-        var hooked = 0
+        // Install exactly one layer: the first one that yields usable anchors. Hooking all
+        // forwarding layers multiplied every permission check by 5-10 matcher calls.
         for (target in TARGETS) {
             val clazz = Reflect.findClass(loader, target.className)
             if (clazz == null) {
-                Diagnostics.hook(shortName(target.className), false, "class not found")
                 continue
             }
 
@@ -99,14 +77,18 @@ internal object PermissionHook {
                     if (hook(xp, method, shortName(target.className), repo, stats)) classHooks++
                 }
             }
-            hooked += classHooks
-            Diagnostics.hook(
-                shortName(target.className),
-                classHooks > 0,
-                if (classHooks > 0) "hooks=$classHooks" else "anchor not found",
-            )
+            if (classHooks > 0) {
+                Diagnostics.hook(
+                    shortName(target.className),
+                    true,
+                    "single-layer hooks=$classHooks",
+                )
+                return true
+            }
+            Diagnostics.hook(shortName(target.className), false, "anchor not found")
         }
-        return hooked > 0
+        Diagnostics.hook("PermissionHook", false, "no usable permission funnel")
+        return false
     }
 
     private fun hook(
@@ -122,7 +104,6 @@ internal object PermissionHook {
             .intercept { chain ->
                 // Our own reconciliation calls the framework for the real grant state; let it through.
                 if (HookGate.bypass) return@intercept chain.proceed()
-                stats.onPermissionChecked()
                 // Never let a matcher failure disturb a permission check: fall back to the system.
                 val hit = try {
                     repo.matchPermission(chain.args)
@@ -132,7 +113,6 @@ internal object PermissionHook {
                 if (hit == null) {
                     chain.proceed()
                 } else {
-                    stats.onPermissionHit()
                     when (hit.state) {
                         io.github.dawndream0.silent.core.State.ALLOW -> PackageManager.PERMISSION_GRANTED
                         // IGNORE previously returned GRANTED and relied on AppOps. On HyperOS the
@@ -141,7 +121,11 @@ internal object PermissionHook {
                         // permission check so the capability cannot be used at all.
                         io.github.dawndream0.silent.core.State.IGNORE,
                         io.github.dawndream0.silent.core.State.DENY -> {
-                            stats.onPermissionBlocked(hit.uid, hit.permission)
+                            stats.onPermissionBlocked(
+                                hit.uid,
+                                hit.permission,
+                                repo.packageNameOf(hit.uid),
+                            )
                             PackageManager.PERMISSION_DENIED
                         }
                         else -> PackageManager.PERMISSION_GRANTED

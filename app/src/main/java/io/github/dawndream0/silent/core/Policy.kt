@@ -1,10 +1,11 @@
 package io.github.dawndream0.silent.core
 
 /**
- * Every key stored in the libxposed remote preferences group [GROUP].
+ * Keys shared by the app and the hook side.
  *
- * Policies are keyed by **uid**, not by package name: dual apps (应用分身) of the same package run
- * under a different uid (e.g. `99900000 + appId`), so each instance keeps independent rules.
+ * Policy values live in the libxposed remote preference group [GROUP]. The `PRIVATE_*` constants
+ * describe the app-private provider channel; the `SETTINGS_*` constants are legacy public keys
+ * kept only for migration cleanup and a one-time read fallback.
  */
 object Keys {
     const val GROUP = "policy"
@@ -18,10 +19,20 @@ object Keys {
     /** Whether "deny" on a dangerous permission is applied to the real system state. */
     const val GLOBAL_PERM_ENFORCE = "global/perm_enforce"
 
-    /** Whether the hook side publishes counters/heartbeat through Settings.Global. */
+    /** Whether the hook side publishes counters/heartbeat through the app-private provider. */
     const val GLOBAL_STATS = "global/stats"
 
-    /** Settings.Global keys used as the system_server -> app channels. */
+    /**
+     * Test-only module-side interception recording. When off, block hooks only return the verdict
+     * and do not touch counters, maps or events; system BatteryStats still provides successful
+     * wake-lock counts when [GLOBAL_STATS] is on.
+     */
+    const val GLOBAL_BLOCK_STATS = "global/block_stats"
+
+    /**
+     * Legacy public channels. New builds publish through [PRIVATE_AUTHORITY] and only keep these
+     * names for migration cleanup / a one-time fallback while the old module is still loaded.
+     */
     const val SETTINGS_STATS = "silent_stats"
     const val SETTINGS_HEARTBEAT = "silent_heartbeat"
 
@@ -30,6 +41,27 @@ object Keys {
 
     /** Granted runtime permissions per uid, published by system_server for other users. */
     const val SETTINGS_PERMS = "silent_perms"
+
+    /**
+     * system_server -> app private channel. The provider lives in the app process, accepts calls
+     * only from the system UID, and persists into the app's private SharedPreferences.
+     */
+    const val PRIVATE_AUTHORITY = "io.github.dawndream0.silent.private"
+    const val PRIVATE_METHOD_STATS = "publishStats"
+    const val PRIVATE_METHOD_INVENTORY = "publishInventory"
+    const val PRIVATE_EXTRA_STATS = "stats"
+    const val PRIVATE_EXTRA_HEARTBEAT = "heartbeat"
+    const val PRIVATE_EXTRA_APPS = "apps"
+    const val PRIVATE_EXTRA_PERMS = "perms"
+    const val PRIVATE_RESULT_OK = "ok"
+    const val PRIVATE_RESULT_ERROR = "error"
+
+    /**
+     * App -> system_server request tokens. The hook side no longer publishes stats or rescans
+     * packages on a timer; it only reacts when the UI asks for a fresh snapshot.
+     */
+    const val STATS_REQUEST = "global/stats_request"
+    const val APPS_REQUEST = "global/apps_request"
 
     /** Last boot_count whose wake-lock/alarm counters were reset; survives hot reloads. */
     const val SETTINGS_STATS_BOOT = "silent_stats_boot"
@@ -109,6 +141,8 @@ data class PolicySnapshot(
     val enabled: Boolean = true,
     val permissionEnforce: Boolean = true,
     val statsEnabled: Boolean = true,
+    /** Test-only record of module-side blocks; off keeps the hook path allocation-free. */
+    val blockStatsEnabled: Boolean = false,
     /** Last reset request written by the UI; hook side compares it with its own watermark. */
     val statsResetAt: Long = 0L,
     val apps: Map<Int, AppPolicy> = emptyMap(),
@@ -135,6 +169,7 @@ object PolicyParser {
         val enabled = values[Keys.GLOBAL_ENABLED] as? Boolean ?: true
         val enforce = values[Keys.GLOBAL_PERM_ENFORCE] as? Boolean ?: true
         val stats = values[Keys.GLOBAL_STATS] as? Boolean ?: true
+        val blockStats = values[Keys.GLOBAL_BLOCK_STATS] as? Boolean ?: false
         val statsResetAt = (values[Keys.STATS_RESET] as? Number)?.toLong() ?: 0L
 
         val builders = LinkedHashMap<Int, Builder>()
@@ -177,6 +212,7 @@ object PolicyParser {
             enabled = enabled,
             permissionEnforce = enforce,
             statsEnabled = stats,
+            blockStatsEnabled = blockStats,
             statsResetAt = statsResetAt,
             apps = builders.mapValues { it.value.build() },
         )

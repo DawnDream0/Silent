@@ -63,6 +63,7 @@ fun AppRoot(vm: MainViewModel) {
         val uid = detailUid
         val pkg = detailPkg
         if (uid != null && pkg != null) vm.openApp(uid, pkg)
+        else if (uid != null) vm.closeApp()
     }
 
     val closePage = {
@@ -79,7 +80,10 @@ fun AppRoot(vm: MainViewModel) {
         closePage()
     }
 
+    val detailMembers = detailUid?.let { uid -> state.apps.filter { it.uid == uid } }.orEmpty()
+    val detailIsGroup = detailUid != null && detailPkg == null
     val title = when {
+        detailIsGroup -> "共享 UID $detailUid"
         detailUid != null -> state.apps.firstOrNull {
             it.uid == detailUid && it.pkg == detailPkg
         }?.label ?: "应用详情"
@@ -87,6 +91,7 @@ fun AppRoot(vm: MainViewModel) {
         else -> "Silent"
     }
     val subtitle = when {
+        detailIsGroup -> "${detailMembers.size} 个应用 · 唤醒锁 / 定时器合集"
         detailUid != null -> state.apps.firstOrNull {
             it.uid == detailUid && it.pkg == detailPkg
         }?.pkg.orEmpty()
@@ -145,10 +150,11 @@ fun AppRoot(vm: MainViewModel) {
                             sort = sort,
                             onSortChange = { sort = it },
                             listState = appsListState,
-                            onOpen = {
-                                detailUid = it.uid
-                                detailPkg = it.pkg
+                            onOpen = { uid, pkg ->
+                                detailUid = uid
+                                detailPkg = pkg
                             },
+                            onRefresh = { vm.refreshApps() },
                         )
                         else -> ConfigScreen(
                             state = state,
@@ -164,6 +170,8 @@ fun AppRoot(vm: MainViewModel) {
                         // and jumps to the top after every permission toggle. PermissionRow takes the
                         // current state as a parameter, so normal recomposition is sufficient.
                         AppDetailScreen(state, vm, uid, pkg)
+                    } else if (uid != null) {
+                        SharedUidDetailScreen(state, vm, uid)
                     }
                 } else {
                     RankingScreen(state)

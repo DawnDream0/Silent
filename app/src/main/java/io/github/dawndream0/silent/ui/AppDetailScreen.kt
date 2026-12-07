@@ -13,6 +13,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -23,6 +27,7 @@ import androidx.compose.ui.unit.sp
 import io.github.dawndream0.silent.core.AlarmTag
 import io.github.dawndream0.silent.core.ItemStat
 import io.github.dawndream0.silent.core.State
+import io.github.dawndream0.silent.core.SystemRisk
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
@@ -34,7 +39,9 @@ fun AppDetailScreen(state: UiState, vm: MainViewModel, uid: Int, pkg: String) {
     val policy = state.policy.apps[uid]
     val detail = state.detail?.takeIf { it.uid == uid && it.pkg == pkg }
     val stat = state.stats?.apps?.firstOrNull { it.uid == uid }
+    val blockStatsOn = state.policy.blockStatsEnabled
     val systemUid = uid in 0 until 10_000
+    val sharedMembers = state.apps.count { it.uid == uid }
 
     Column(
         modifier = Modifier
@@ -86,7 +93,14 @@ fun AppDetailScreen(state: UiState, vm: MainViewModel, uid: Int, pkg: String) {
             StatusCard(
                 "这是系统 UID（${app?.pkg ?: "系统服务"}）。为避免影响系统稳定性：" +
                     "这里只开放唤醒锁/定时器的按标签拦截，不提供「拦截全部」，也不修改权限与 AppOps。" +
-                    "带「【系统】」前缀的项请逐项确认后再开启。",
+                    "带「【系统】」前缀的项请逐项确认后再开启；DozeHost、NetworkStats、*alarm*、" +
+                    "SyncLoopWakeLock 等关键项已锁定为禁止拦截。" +
+                    if (sharedMembers > 1) {
+                        "\n\n注意：当前有 $sharedMembers 个应用共享 UID $uid，唤醒锁策略按 UID 保存，" +
+                            "这里的标签开关会影响全部共享成员，而不只是当前应用。"
+                    } else {
+                        ""
+                    },
                 ok = false,
             )
         } else if (app?.system == true) {
@@ -113,18 +127,35 @@ fun AppDetailScreen(state: UiState, vm: MainViewModel, uid: Int, pkg: String) {
         // -------------------------------------------------------------------------------------
         SectionTitle("本应用统计")
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SmallStat("唤醒次数", formatCount(stat?.wakes ?: 0), Modifier.weight(1f))
-            SmallStat("累计持锁", formatDuration(stat?.heldMs ?: 0), Modifier.weight(1f))
+            SmallStat("系统唤醒次数", formatCount(stat?.wakes ?: 0), Modifier.weight(1f))
+            SmallStat("系统持锁时间", formatDuration(stat?.heldMs ?: 0), Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SmallStat("拦截总计", formatCount(blockedTotal(stat)), Modifier.weight(1f))
-            SmallStat("最近活跃", lastActive(stat?.lastAt ?: 0), Modifier.weight(1f))
+            SmallStat("模块拦截总计", if (blockStatsOn) formatCount(blockedTotal(stat)) else "—", Modifier.weight(1f))
+            SmallStat("最近拦截", if (blockStatsOn) lastActive(stat?.lastAt ?: 0) else "—", Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SmallStat("唤醒锁 · 定时器", "${stat?.wakeLocks ?: 0} · ${stat?.alarms ?: 0}", Modifier.weight(1f))
-            SmallStat("权限 · 特殊访问", "${stat?.permissions ?: 0} · ${stat?.appOps ?: 0}", Modifier.weight(1f))
+            SmallStat(
+                "唤醒锁 · 定时器拦截",
+                if (blockStatsOn) "${stat?.wakeLocks ?: 0} · ${stat?.alarms ?: 0}" else "— · —",
+                Modifier.weight(1f),
+            )
+            SmallStat(
+                "权限 · 特殊访问拦截",
+                if (blockStatsOn) "${stat?.permissions ?: 0} · ${stat?.appOps ?: 0}" else "— · —",
+                Modifier.weight(1f),
+            )
         }
-        val events = vm.eventsFor(uid)
+        if (!state.policy.blockStatsEnabled) {
+            Text(
+                "模块拦截记录当前关闭：拦截次数与事件不写入（省电），但「系统唤醒次数/持锁时间」仍由 BatteryStats 提供，不受影响。注意被拦截的申请不会进入 BatteryStats，因此某个标签若从未成功持锁，它不会出现在下面的列表里。",
+                fontSize = 10.sp,
+                lineHeight = 15.sp,
+                color = MiuixTheme.colorScheme.onBackgroundVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
+        val events = if (blockStatsOn) vm.eventsFor(uid) else emptyList()
         if (events.isNotEmpty()) {
             Card(insideMargin = PaddingValues(14.dp)) {
                 Column {
@@ -171,6 +202,8 @@ fun AppDetailScreen(state: UiState, vm: MainViewModel, uid: Int, pkg: String) {
 
         ItemListCard(
             title = if (systemUid) "按标签拦截（系统项已标记）" else "按标签拦截",
+            // BatteryStats always provides successful wake-lock counts; block recording only
+            // controls the module-side "blocked" column. Never hide the system list.
             items = mergeItemStats(
                 stat?.wakeLockTags ?: emptyList(),
                 policy?.wakeLockTags ?: emptySet(),
@@ -180,10 +213,23 @@ fun AppDetailScreen(state: UiState, vm: MainViewModel, uid: Int, pkg: String) {
             onToggle = { tag, on -> vm.setWakeLockTag(uid, app?.pkg ?: "", tag, on) },
             labelOf = { tag -> if (systemUid) "【系统】$tag" else tag },
             enabled = state.connected,
+            showBlocked = blockStatsOn,
             emptyHint = if (systemUid) {
-                "尚未采集到系统唤醒锁。模块注入 system_server 后，该 UID 的每次申请都会出现在这里。"
+                "尚未采集到系统唤醒锁。若某个标签全部被拦截，BatteryStats 不会记录被丢弃的申请；" +
+                    "请到配置页开启「拦截记录（测试用）」后重现一次。"
             } else {
-                "尚未采集到唤醒锁。模块注入 system_server 后，实例每申请一次锁就会出现在这里。"
+                "尚未采集到唤醒锁。未拦截过的标签来自 BatteryStats；被拦截的申请不会进入系统统计，" +
+                    "需要开启「拦截记录（测试用）」才能看到。"
+            },
+            dangerTitle = "确认拦截系统唤醒锁？",
+            dangerConfirm = if (systemUid) {
+                { tag -> systemWakeLockWarning(uid, tag) }
+            } else {
+                null
+            },
+            protected = { tag ->
+                SystemRisk.isAlwaysProtectedWakeLock(tag) ||
+                    (systemUid && SystemRisk.isCriticalWakeLock(tag))
             },
         )
 
@@ -210,6 +256,8 @@ fun AppDetailScreen(state: UiState, vm: MainViewModel, uid: Int, pkg: String) {
 
         ItemListCard(
             title = if (systemUid) "按闹钟分组拦截（系统项已标记）" else "按闹钟分组拦截",
+            // Alarm groups come from the module's tag discovery (BatteryStats has no alarm
+            // grouping), so they must stay visible regardless of the block-recording switch.
             items = mergeItemStats(
                 stat?.alarmTags ?: emptyList(),
                 policy?.alarmTags ?: emptySet(),
@@ -222,10 +270,22 @@ fun AppDetailScreen(state: UiState, vm: MainViewModel, uid: Int, pkg: String) {
                 if (systemUid) "【系统】$label" else label
             },
             enabled = state.connected,
+            showBlocked = blockStatsOn,
             emptyHint = if (systemUid) {
-                "尚未采集到系统闹钟。分组依据是闹钟类型 + statsTag。"
+                "尚未采集到系统闹钟。分组依据是闹钟类型 + statsTag；若已拦截，请开启配置页的「拦截记录（测试用）」后重现。"
             } else {
-                "尚未采集到闹钟。分组依据是闹钟类型 + statsTag。"
+                "尚未采集到闹钟。分组依据是闹钟类型 + statsTag；若已拦截，请开启配置页的「拦截记录（测试用）」后重现。"
+            },
+            dangerTitle = "确认拦截系统定时器？",
+            dangerConfirm = if (systemUid) {
+                { key -> systemAlarmWarning(uid, key) }
+            } else {
+                null
+            },
+            protected = if (systemUid) {
+                { key -> SystemRisk.isCriticalAlarmKey(key) }
+            } else {
+                null
             },
         )
 
@@ -237,8 +297,9 @@ fun AppDetailScreen(state: UiState, vm: MainViewModel, uid: Int, pkg: String) {
             Text(
             "权限完全在模块层处理，不调用系统 grant / revoke，因此任何保护级别的权限都能生效，也不会因为撤销权限杀掉应用。" +
                 "点任意一行展开选项：「允许」强制返回已授予；「拒绝」强制返回拒绝；「忽略」只对存在 AppOps 映射的权限出现，" +
-                "模块层直接拒绝权限检查，同时把 AppOps 置为忽略，避免 HyperOS 上 AppOps 未兜住时变成实际放行；「默认」交还给系统。注意：INTERNET、WAKE_LOCK 这类普通权限系统不在运行时检查，" +
-                "选「拒绝」不会影响实际联网或持锁，需要配合对应的功能开关。",
+                "模块层直接拒绝权限检查，同时把 AppOps 置为忽略，避免 HyperOS 上 AppOps 未兜住时变成实际放行；「默认」交还给系统。" +
+                "注意：INTERNET 等普通权限通常不在运行时检查；但 WAKE_LOCK、FOREGROUND_SERVICE 等会在具体服务入口强制校验，" +
+                "拒绝后应用可能直接抛 SecurityException，因此这些项不提供新的拒绝选项。",
             fontSize = 11.sp,
             lineHeight = 16.sp,
             color = MiuixTheme.colorScheme.onBackgroundVariant,
@@ -346,13 +407,27 @@ private fun PermissionRow(
     val choices = buildList {
         add(Choice(State.DEFAULT, "默认"))
         add(Choice(State.ALLOW, "允许"))
-        if (permission.op != null) add(Choice(State.IGNORE, "忽略"))
-        add(Choice(State.DENY, "拒绝"))
+        if (!permission.runtimeEnforced) {
+            if (permission.op != null) add(Choice(State.IGNORE, "忽略"))
+            add(Choice(State.DENY, "拒绝"))
+        } else if (state == State.DENY || state == State.IGNORE) {
+            // Keep the existing value visible so the user can still switch it off; do not offer
+            // a fresh deny for permissions the framework enforces at a service entry point.
+            add(
+                Choice(
+                    state,
+                    if (state == State.DENY) "拒绝（已设置）" else "忽略（已设置）",
+                ),
+            )
+        }
     }
-    val warning = when (state) {
-        State.DENY -> "由模块在 framework 权限检查处返回拒绝，不改系统授权、不杀进程。"
-        State.ALLOW -> "由模块强制返回已授予，系统里是否授予不影响结果。"
-        State.IGNORE -> "模块层直接拒绝权限检查，同时将对应 AppOps 置为忽略；能力不会被放行。"
+    val warning = when {
+        permission.runtimeEnforced ->
+            "该普通权限会在服务入口被强制校验（例如 WAKE_LOCK / 前台服务）。" +
+                "模块拒绝后，应用可能直接收到 SecurityException 或崩溃，因此这里不提供新的拒绝选项。"
+        state == State.DENY -> "由模块在 framework 权限检查处返回拒绝，不改系统授权、不杀进程。"
+        state == State.ALLOW -> "由模块强制返回已授予，系统里是否授予不影响结果。"
+        state == State.IGNORE -> "模块层直接拒绝权限检查，同时将对应 AppOps 置为忽略；能力不会被放行。"
         else -> null
     }
 
@@ -373,7 +448,7 @@ private fun PermissionRow(
 }
 
 @Composable
-private fun SmallStat(label: String, value: String, modifier: Modifier = Modifier) {
+internal fun SmallStat(label: String, value: String, modifier: Modifier = Modifier) {
     Card(modifier = modifier, insideMargin = PaddingValues(12.dp)) {
         Column {
             Text(label, fontSize = 10.sp, color = MiuixTheme.colorScheme.onBackgroundVariant)
@@ -389,7 +464,7 @@ private fun SmallStat(label: String, value: String, modifier: Modifier = Modifie
     }
 }
 
-private fun blockedTotal(stat: io.github.dawndream0.silent.core.AppStat?): Long =
+internal fun blockedTotal(stat: io.github.dawndream0.silent.core.AppStat?): Long =
     (stat?.wakeLocks ?: 0) + (stat?.alarms ?: 0) + (stat?.permissions ?: 0) + (stat?.appOps ?: 0)
 
 /**
@@ -397,7 +472,7 @@ private fun blockedTotal(stat: io.github.dawndream0.silent.core.AppStat?): Long 
  * the per-tag policy is still stored. Keep configured tags visible with zero counters so a switch
  * can be turned off even when the app has not produced new traffic yet.
  */
-private fun mergeItemStats(observed: List<ItemStat>, configured: Set<String>): List<ItemStat> {
+internal fun mergeItemStats(observed: List<ItemStat>, configured: Set<String>): List<ItemStat> {
     if (configured.isEmpty()) return observed
     val seen = observed.mapTo(HashSet()) { it.name }
     val missing = configured
@@ -407,7 +482,7 @@ private fun mergeItemStats(observed: List<ItemStat>, configured: Set<String>): L
     return observed + missing
 }
 
-private fun lastActive(at: Long): String {
+internal fun lastActive(at: Long): String {
     if (at <= 0) return "无"
     val age = (System.currentTimeMillis() - at).coerceAtLeast(0)
     return when {
@@ -418,8 +493,29 @@ private fun lastActive(at: Long): String {
     }
 }
 
+internal fun systemWakeLockWarning(uid: Int, tag: String): String = buildString {
+    append("即将拦截「").append(tag).append("」。\n\n")
+    append("模块按 UID + tag 匹配，不按包名。UID ").append(uid)
+    append(" 是共享系统 UID，所有以该 UID 运行并申请同名 tag 的进程都会被拦截，")
+    append("包括 system_server 和其他系统服务，而不只是当前应用。\n\n")
+    append("NetworkStats、DozeHost、SyncLoopWakeLock、*alarm*、*job*、")
+    append("NotificationManagerService 等属于系统核心路径。拦截后可能导致通知、同步、")
+    append("息屏、任务调度异常，严重时系统服务崩溃或无法正常启动。\n\n")
+    append("请只在确认这个 tag 可以安全丢弃时继续。")
+}
+
+internal fun systemAlarmWarning(uid: Int, key: String): String = buildString {
+    append("即将拦截定时器「").append(AlarmTag.label(key)).append("」。\n\n")
+    append("模块按 UID + 分组匹配，不按包名。UID ").append(uid)
+    append(" 是共享系统 UID，所有以该 UID 运行并排程同名定时任务的进程都会受影响，")
+    append("包括 system_server 和其他系统服务。\n\n")
+    append("系统定时器可能承担心跳、同步、息屏、任务调度等职责。拦截后可能导致")
+    append("通知延迟、同步停止、Doze 异常，严重时系统服务崩溃。\n\n")
+    append("请只在确认这个定时器可以安全丢弃时继续。")
+}
+
 @Composable
-private fun ItemListCard(
+internal fun ItemListCard(
     title: String,
     items: List<ItemStat>,
     /** Passed as a value so a toggle recomposes the switches; a lambda reading the view model
@@ -429,8 +525,17 @@ private fun ItemListCard(
     onToggle: (String, Boolean) -> Unit,
     labelOf: (String) -> String,
     enabled: Boolean,
+    /** False when "拦截记录" is off: system counts stay visible, module block counts do not. */
+    showBlocked: Boolean = true,
     emptyHint: String,
+    dangerTitle: String = "确认拦截？",
+    /** Non-null turns every enabling action into a second confirmation. Null keeps the old flow. */
+    dangerConfirm: ((String) -> String)? = null,
+    /** System-critical tags are shown read-only; policy refuses to block them even if stale prefs exist. */
+    protected: ((String) -> Boolean)? = null,
 ) {
+    var pendingDanger by remember { mutableStateOf<String?>(null) }
+
     Card(insideMargin = PaddingValues(14.dp)) {
         Column {
             Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium)
@@ -454,6 +559,7 @@ private fun ItemListCard(
             Spacer(Modifier.height(6.dp))
             items.forEachIndexed { index, item ->
                 if (index > 0) Spacer(Modifier.height(8.dp))
+                val isProtected = protected?.invoke(item.name) == true
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(
@@ -461,21 +567,45 @@ private fun ItemListCard(
                             fontSize = 13.sp,
                             lineHeight = 18.sp,
                         )
+                        val counter = when {
+                            item.count > 0L ->
+                                "累计 ${item.count} 次" +
+                                    (if (showBlocked && item.blocked > 0L) " · 已拦截 ${item.blocked} 次" else "")
+                            showBlocked && item.blocked > 0L -> "系统未记录 · 已拦截 ${item.blocked} 次"
+                            else -> "已发现 · 暂未计数"
+                        }
                         Text(
-                            "累计 ${item.count} 次" +
-                                if (item.blocked > 0) " · 已拦截 ${item.blocked} 次" else "",
+                            counter + (if (isProtected) " · 系统关键项，禁止拦截" else ""),
                             fontSize = 11.sp,
                             color = MiuixTheme.colorScheme.onBackgroundVariant,
                         )
                     }
                     Spacer(Modifier.width(10.dp))
                     Switch(
-                        checked = item.name in blockedNames,
-                        onCheckedChange = { onToggle(item.name, it) },
-                        enabled = enabled,
+                        checked = !isProtected && item.name in blockedNames,
+                        onCheckedChange = { on ->
+                            if (on && dangerConfirm != null && !isProtected) {
+                                pendingDanger = item.name
+                            } else if (!isProtected) {
+                                onToggle(item.name, on)
+                            }
+                        },
+                        enabled = enabled && !isProtected,
                     )
                 }
             }
         }
+    }
+
+    pendingDanger?.let { name ->
+        DangerConfirmDialog(
+            title = dangerTitle,
+            message = dangerConfirm?.invoke(name).orEmpty(),
+            onConfirm = {
+                pendingDanger = null
+                onToggle(name, true)
+            },
+            onDismiss = { pendingDanger = null },
+        )
     }
 }

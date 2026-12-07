@@ -25,8 +25,11 @@ internal object SystemServerHooks {
         try {
             installInternal(xp, loader)
         } catch (t: Throwable) {
-            // Allow a later callback (e.g. after a soft reboot) to retry a partially failed setup.
-            installed = false
+            // A failure can happen after stats/inventory/repository already started their threads.
+            // Stop and clear them before allowing a retry, otherwise a second install would leave
+            // a second set of workers and preference listeners behind.
+            runCatching { prepareForHotReload() }
+                .onFailure { cleanupError -> xp.log(Log.ERROR, TAG, "cleanup after failed install", cleanupError) }
             throw t
         }
     }
@@ -34,26 +37,33 @@ internal object SystemServerHooks {
     private fun installInternal(xp: XposedInterface, loader: ClassLoader) {
         val context = SystemContext.get()
         Diagnostics.hook("SystemContext", context != null, if (context != null) "ok" else "null")
+        // Remove the old public data as soon as the new module generation is installed. The app
+        // still has a one-time read fallback for the case where an old module is writing them.
+        if (context != null) PrivateBridge.clearLegacy(context)
 
         val stats = StatsReporter(
             xp,
             context,
             enabled = { PolicyHolder.repository?.current?.statsEnabled ?: true },
+            blockStats = { PolicyHolder.repository?.current?.blockStatsEnabled ?: false },
             configured = { uid ->
                 PolicyHolder.repository?.current?.apps?.get(uid)?.isConfigured == true
             },
+            loader = loader,
         )
         this.stats = stats
         stats.start()
 
-        val repo = PolicyRepository(xp, context, stats)
-        this.repository = repo
-        PolicyHolder.repository = repo
-        repo.start()
-
+        // The inventory is request-driven; construct it before the repository so the preference
+        // listener can hand it an explicit "refresh" request from the UI.
         val inventory = AppInventory(xp) { SystemContext.get() }
         this.inventory = inventory
         inventory.start()
+
+        val repo = PolicyRepository(xp, context, stats, inventory)
+        this.repository = repo
+        PolicyHolder.repository = repo
+        repo.start()
 
         WakeLockHook.install(xp, loader, repo, stats)
         AlarmHook.install(xp, loader, repo, stats)

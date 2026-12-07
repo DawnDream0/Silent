@@ -6,7 +6,6 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Bundle
-import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.dawndream0.silent.AppCrash
@@ -19,6 +18,7 @@ import io.github.dawndream0.silent.core.PermissionCatalog
 import io.github.dawndream0.silent.core.PermissionEntry
 import io.github.dawndream0.silent.core.PolicySnapshot
 import io.github.dawndream0.silent.core.PolicyStore
+import io.github.dawndream0.silent.core.PrivateStore
 import io.github.dawndream0.silent.core.SpecialAccessCatalog
 import io.github.dawndream0.silent.core.SpecialAccessEntry
 import io.github.dawndream0.silent.core.State
@@ -28,6 +28,7 @@ import io.github.libxposed.service.HotReloadResult
 import io.github.libxposed.service.XposedService
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -59,6 +60,8 @@ data class DetailPermission(
     val protection: Int,
     val kindText: String,
     val dangerous: Boolean,
+    /** Normal permission checked at a concrete service entry point (WAKE_LOCK, FGS...). */
+    val runtimeEnforced: Boolean,
     /** null when the instance lives in another user and the app cannot ask the framework. */
     val granted: Boolean?,
     /** Backing app-op, present only when "忽略" can be applied. */
@@ -107,6 +110,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var serviceRef: XposedService? = null
     private var systemTarget: HookedTarget? = null
 
+    /** Stats are only refreshed while the UI is visible; no 5-second background polling. */
+    private var foreground = false
+    private var statsJob: Job? = null
+
     /** `getPermissionInfo` is a binder call; the catalogue does not change while the app runs. */
     private val permissionCache = ConcurrentHashMap<String, PermissionEntry>()
 
@@ -120,6 +127,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val targets: List<HookedTarget>,
     )
 
+    private data class PublishedStats(
+        val snapshot: StatsSnapshot?,
+        val heartbeat: Long,
+        val permsRaw: String?,
+        val granted: Map<Int, Set<String>>?,
+    )
+
     init {
         _state.update { it.copy(lastCrash = AppCrash.read(getApplication<Application>())) }
         viewModelScope.launch {
@@ -128,12 +142,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             loadApps()
         }
-        viewModelScope.launch {
-            while (isActive) {
+    }
+
+    /**
+     * Called from Activity.onStart/onStop. Starting the loop requests one fresh system snapshot
+     * immediately; stopping it cancels the pending tick. The interval is intentionally lower than
+     * the old 5 seconds because each tick now asks system_server for a BatteryStats snapshot.
+     */
+    fun setForeground(active: Boolean) {
+        if (foreground == active) return
+        foreground = active
+        if (active) startStatsLoop() else stopStatsLoop()
+    }
+
+    private fun startStatsLoop() {
+        statsJob?.cancel()
+        statsJob = viewModelScope.launch {
+            while (isActive && foreground) {
                 refreshStats()
-                delay(5_000)
+                delay(STATS_REFRESH_MS)
             }
         }
+    }
+
+    private fun stopStatsLoop() {
+        statsJob?.cancel()
+        statsJob = null
     }
 
     private suspend fun bindService(service: XposedService?) {
@@ -205,11 +239,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             delay(400L + attempt * 400L)
         }
         store = prefs?.let { PolicyStore(it) }
-        val policy = try {
-            store?.snapshot() ?: PolicySnapshot.EMPTY
-        } catch (t: Throwable) {
-            lastError = "读取策略失败: " + (t.message ?: t.javaClass.simpleName)
-            PolicySnapshot.EMPTY
+        val policy = withContext(Dispatchers.IO) {
+            try {
+                store?.snapshot() ?: PolicySnapshot.EMPTY
+            } catch (t: Throwable) {
+                lastError = "读取策略失败: " + (t.message ?: t.javaClass.simpleName)
+                PolicySnapshot.EMPTY
+            }
         }
 
         val target = info.targets.firstOrNull {
@@ -238,6 +274,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 } else null,
             )
         }
+
+        // Ask system_server once for the dual-app inventory; the list itself is refreshed
+        // manually from the app screen, not by a 30-second timer.
+        viewModelScope.launch {
+            syncDualInstances(_state.value.apps)
+            if (foreground) startStatsLoop()
+        }
     }
 
     private suspend fun loadApps() {
@@ -246,15 +289,42 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { enumerate() }.getOrDefault(emptyList())
         }
         _state.update { it.copy(apps = list.distinctBy { it.pkg to it.userId }, loadingApps = false) }
-        // The instance list of other users arrives from system_server; refresh when it changes.
+        syncDualInstances(list)
+    }
+
+    /** Manual refresh from the app list. Re-enumerates the local user once, then asks the module. */
+    fun refreshApps() {
+        if (_state.value.loadingApps) return
         viewModelScope.launch {
-            while (isActive) {
-                val fresh = withContext(Dispatchers.IO) {
-                    runCatching { mergeInstances(state.value.apps) }.getOrDefault(emptyList())
-                }
-                if (fresh.isNotEmpty()) _state.update { it.copy(apps = fresh) }
-                delay(30_000)
+            _state.update { it.copy(loadingApps = true) }
+            val list = withContext(Dispatchers.IO) {
+                runCatching { enumerate() }.getOrDefault(emptyList())
             }
+            _state.update {
+                it.copy(
+                    apps = list.distinctBy { entry -> entry.pkg to entry.userId },
+                    loadingApps = false,
+                )
+            }
+            syncDualInstances(list)
+        }
+    }
+
+    private suspend fun syncDualInstances(current: List<AppEntry>) {
+        val store = this.store ?: return
+        val app = getApplication<Application>()
+        withContext(Dispatchers.IO) { store.requestApps() }
+        // The system_server scan is asynchronous. Wait for the private inventory to appear instead
+        // of merging an empty snapshot once; a cold scan of ~30 instances can exceed 800 ms.
+        repeat(3) { attempt ->
+            delay(if (attempt == 0) 800L else 700L)
+            val published = withContext(Dispatchers.IO) { PrivateStore.apps(app) != null }
+            if (!published) return@repeat
+            val fresh = withContext(Dispatchers.IO) {
+                runCatching { mergeInstances(current) }.getOrDefault(current)
+            }
+            if (fresh != current) _state.update { it.copy(apps = fresh) }
+            return
         }
     }
 
@@ -287,7 +357,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun mergeInstances(current: List<AppEntry>): List<AppEntry> {
         val app = getApplication<Application>()
         val pm = app.packageManager
-        val raw = Settings.Global.getString(app.contentResolver, Keys.SETTINGS_APPS)
+        val raw = PrivateStore.apps(app)
         val instances = StatsSnapshot.instancesFromJson(raw)
         if (instances.isEmpty()) return current
 
@@ -378,6 +448,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 protection = entry.protection,
                 kindText = entry.kindText,
                 dangerous = entry.dangerous,
+                runtimeEnforced = entry.runtimeEnforced,
                 granted = when {
                     app?.dual != true -> isGranted(pm, pi, entry.permission)
                     published != null && entry.dangerous -> entry.permission in published
@@ -409,27 +480,51 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun refreshStats() {
+        // The statistics switch is authoritative: do not keep writing request tokens or reading
+        // Global values when the user has turned statistics off.
+        if (!_state.value.policy.statsEnabled) return
         val app = getApplication<Application>()
-        val result = withContext(Dispatchers.IO) {
-            val stats = Settings.Global.getString(app.contentResolver, Keys.SETTINGS_STATS)
-            val heartbeat = Settings.Global.getLong(app.contentResolver, Keys.SETTINGS_HEARTBEAT, 0L)
-            val permsRaw = Settings.Global.getString(app.contentResolver, Keys.SETTINGS_PERMS)
-            Triple(stats, heartbeat, permsRaw)
+        val previousPerms = lastPermsRaw
+        // Ask system_server for one snapshot before reading. The token write is tiny and runs on
+        // IO; the actual JSON publication happens on the stats worker, not here.
+        val requestedAt = withContext(Dispatchers.IO) { store?.requestStats() } ?: 0L
+        delay(250)
+
+        fun readPublished(): PublishedStats {
+            val statsJson = PrivateStore.stats(app)
+            val heartbeat = PrivateStore.heartbeat(app)
+            val permsRaw = PrivateStore.perms(app)
+            return PublishedStats(
+                snapshot = StatsSnapshot.fromJson(statsJson),
+                heartbeat = heartbeat,
+                permsRaw = permsRaw,
+                granted = if (permsRaw != previousPerms) {
+                    StatsSnapshot.grantedFromJson(permsRaw)
+                } else {
+                    null
+                },
+            )
         }
-        val grantedChanged = result.third != lastPermsRaw
-        val granted = if (grantedChanged) {
-            lastPermsRaw = result.third
-            StatsSnapshot.grantedFromJson(result.third)
-        } else {
-            _state.value.grantedByUid
+
+        var result = withContext(Dispatchers.IO) { readPublished() }
+        // BatteryStats reflection can take longer than one 250 ms window on a cold system_server.
+        // Re-read once instead of leaving the UI on the previous (often all-zero) snapshot until
+        // the next 15-second tick.
+        if (requestedAt > 0L &&
+            (result.snapshot == null || result.snapshot.timestamp < requestedAt)
+        ) {
+            delay(400)
+            result = withContext(Dispatchers.IO) { readPublished() }
         }
+        val grantedChanged = result.granted != null
+        if (grantedChanged) lastPermsRaw = result.permsRaw
         if (store != null) refreshPolicy()
         val detail = _state.value.detail
         _state.update {
             it.copy(
-                stats = StatsSnapshot.fromJson(result.first),
-                heartbeat = result.second,
-                grantedByUid = granted,
+                stats = result.snapshot,
+                heartbeat = result.heartbeat,
+                grantedByUid = result.granted ?: it.grantedByUid,
             )
         }
         if (grantedChanged && detail != null) refreshDetail(detail.uid, detail.pkg)
@@ -545,6 +640,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setStatsEnabled(enabled: Boolean) {
         store?.setStatsEnabled(enabled)
         refreshPolicy()
+        if (enabled) {
+            viewModelScope.launch {
+                delay(400)
+                refreshStats()
+            }
+        }
+    }
+
+    fun setBlockStatsEnabled(enabled: Boolean) {
+        store?.setBlockStatsEnabled(enabled)
+        refreshPolicy()
+        // Enabling must be visible before the next tick; disabling must also replace the frozen
+        // counts with the freshly cleared snapshot.
+        viewModelScope.launch {
+            delay(if (enabled) 400 else 800)
+            refreshStats()
+        }
     }
 
     /** Clear all counters in system_server and immediately blank the UI snapshot. */
@@ -573,23 +685,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(policyReady = false, policyError = "远端配置不可写，修改不会生效") }
             return
         }
-        try {
-            val snapshot = store.snapshot()
-            _state.update {
-                it.copy(
-                    policy = snapshot,
-                    policyReady = true,
-                    policyRev = snapshot.rev,
-                    policyError = null,
-                )
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { store.snapshot() }
             }
-        } catch (t: Throwable) {
-            _state.update {
-                it.copy(
-                    policyReady = false,
-                    policyError = "策略同步失败: " + (t.message ?: t.javaClass.simpleName),
-                )
-            }
+            result.fold(
+                onSuccess = { snapshot ->
+                    _state.update {
+                        it.copy(
+                            policy = snapshot,
+                            policyReady = true,
+                            policyRev = snapshot.rev,
+                            policyError = null,
+                        )
+                    }
+                },
+                onFailure = { t ->
+                    _state.update {
+                        it.copy(
+                            policyReady = false,
+                            policyError = "策略同步失败: " + (t.message ?: t.javaClass.simpleName),
+                        )
+                    }
+                },
+            )
         }
     }
 
@@ -655,4 +774,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun eventsFor(uid: Int) = _state.value.stats?.events?.filter { it.uid == uid }?.takeLast(10)?.reversed()
         ?: emptyList()
+
+    private companion object {
+        /**
+         * Foreground refresh interval. The old loop ran every 5 seconds and parsed on the main
+         * thread; this one is deliberately slower and only runs while the activity is started.
+         */
+        const val STATS_REFRESH_MS = 15_000L
+    }
 }

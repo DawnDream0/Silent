@@ -98,3 +98,17 @@ jobs:
           files: Silent-*.apk
           generate_release_notes: true
           prerelease: false
+
+      # 若该 tag 有手写说明（.github/release-notes/<tag>.md），用它覆盖自动生成的正文，
+      # 以便把适配范围、升级步骤和已知限制写清楚；没有则保留自动生成的 changelog。
+      - name: Apply curated release notes
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES=".github/release-notes/${GITHUB_REF_NAME}.md"
+          if [ -f "$NOTES" ]; then
+            gh release edit "$GITHUB_REF_NAME" --notes-file "$NOTES"
+          else
+            echo "No curated notes for ${GITHUB_REF_NAME}, keeping generated notes."
+          fi

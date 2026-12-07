@@ -22,6 +22,18 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!--
+            system_server writes snapshots here instead of Settings.Global. DUMP is held by the
+            system UID and is not grantable to ordinary apps; the provider additionally checks
+            Binder.getCallingUid() == SYSTEM_UID and exposes no read methods.
+        -->
+        <provider
+            android:name=".PrivateDataProvider"
+            android:authorities="${applicationId}.private"
+            android:exported="true"
+            android:grantUriPermissions="false"
+            android:permission="android.permission.DUMP" />
     </application>
 
 </manifest>

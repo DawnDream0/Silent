@@ -1,5 +1,6 @@
 package io.github.dawndream0.silent.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,6 +37,23 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private val sortOptions = listOf("名称", "唤醒最多", "拦截最多", "最近活跃")
 
+/**
+ * One row in the app list. Packages that share one Linux UID are folded into a single group:
+ * their wake lock / alarm policy is stored per UID, so showing them as independent rows would
+ * repeat the same counters and mislead the user into thinking each package can be controlled
+ * separately.
+ */
+private data class AppGroup(
+    val uid: Int,
+    val members: List<AppEntry>,
+) {
+    val shared: Boolean get() = members.size > 1
+    val system: Boolean get() = members.any { it.system }
+    val primary: AppEntry get() = members.first()
+    val sortLabel: String
+        get() = if (shared) "uid ${uid.toString().padStart(5, '0')}" else primary.label.lowercase()
+}
+
 @Composable
 fun AppsScreen(
     state: UiState,
@@ -46,43 +64,69 @@ fun AppsScreen(
     sort: Int,
     onSortChange: (Int) -> Unit,
     listState: LazyListState,
-    onOpen: (AppEntry) -> Unit,
+    onOpen: (uid: Int, pkg: String?) -> Unit,
+    onRefresh: () -> Unit,
 ) {
     val statsByUid = remember(state.stats) {
         state.stats?.apps?.associateBy { it.uid }.orEmpty()
     }
     val activeFilter = filter.coerceIn(0, 2)
 
-    val filtered = remember(state.apps, state.policy, state.stats, query, activeFilter, sort) {
-        val base = state.apps.distinctBy { it.pkg to it.userId }.filter { app ->
+    val groups = remember(state.apps) {
+        state.apps
+            .distinctBy { it.pkg to it.userId }
+            .groupBy { it.uid }
+            .map { (uid, members) ->
+                AppGroup(
+                    uid = uid,
+                    members = members.sortedWith(
+                        compareBy({ !it.system }, { it.label.lowercase() }, { it.pkg }),
+                    ),
+                )
+            }
+    }
+
+    val filtered = remember(groups, state.policy, state.stats, query, activeFilter, sort) {
+        val base = groups.filter { group ->
             val matchesQuery = query.isBlank() ||
-                app.label.contains(query, ignoreCase = true) ||
-                app.pkg.contains(query, ignoreCase = true)
-            val matchesFilter = when (activeFilter) {
-                1 -> app.system
-                2 -> state.policy.apps[app.uid]?.isConfigured == true
-                else -> !app.system
+                group.members.any {
+                    it.label.contains(query, ignoreCase = true) ||
+                        it.pkg.contains(query, ignoreCase = true)
+                }
+            val matchesFilter = if (query.isNotBlank()) {
+                // Search is global: a package name may point at a system collection that lives in
+                // another tab, and hiding it here would make the UID look like it disappeared.
+                true
+            } else {
+                when (activeFilter) {
+                    1 -> group.system
+                    2 -> state.policy.apps[group.uid]?.isConfigured == true
+                    else -> !group.system
+                }
             }
             matchesQuery && matchesFilter
         }
         when (sort) {
             1 -> base.sortedWith(
-                compareByDescending<AppEntry> { statsByUid[it.uid]?.wakes ?: 0L }
+                compareByDescending<AppGroup> { statsByUid[it.uid]?.wakes ?: 0L }
                     .thenByDescending { statsByUid[it.uid]?.heldMs ?: 0L }
-                    .thenBy { it.label.lowercase() },
+                    .thenBy { it.sortLabel },
             )
             2 -> base.sortedWith(
-                compareByDescending<AppEntry> { blockedOf(statsByUid[it.uid]) }
+                compareByDescending<AppGroup> { blockedOf(statsByUid[it.uid]) }
                     .thenByDescending { statsByUid[it.uid]?.lastAt ?: 0L }
-                    .thenBy { it.label.lowercase() },
+                    .thenBy { it.sortLabel },
             )
             3 -> base.sortedWith(
-                compareByDescending<AppEntry> { statsByUid[it.uid]?.lastAt ?: 0L }
-                    .thenBy { it.label.lowercase() },
+                compareByDescending<AppGroup> { statsByUid[it.uid]?.lastAt ?: 0L }
+                    .thenBy { it.sortLabel },
             )
-            else -> base.sortedWith(compareBy({ it.system }, { it.label.lowercase() }))
+            else -> base.sortedWith(compareBy({ it.system }, { it.sortLabel }))
         }
     }
+
+    val instanceCount = filtered.sumOf { it.members.size }
+    val sharedCount = filtered.count { it.shared }
 
     Column(Modifier.fillMaxSize()) {
         if (!state.connected) {
@@ -139,7 +183,8 @@ fun AppsScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                "共 ${filtered.size} 个实例",
+                "共 $instanceCount 个实例" +
+                    if (sharedCount > 0) " · $sharedCount 个共享合集" else "",
                 fontSize = 11.sp,
                 color = MiuixTheme.colorScheme.onBackgroundVariant,
                 modifier = Modifier.weight(1f),
@@ -148,6 +193,14 @@ fun AppsScreen(
                 "右侧为唤醒次数 / 累计持锁时间",
                 fontSize = 10.sp,
                 color = MiuixTheme.colorScheme.onBackgroundVariant,
+            )
+            Text(
+                if (state.loadingApps) "刷新中…" else "刷新",
+                fontSize = 11.sp,
+                color = MiuixTheme.colorScheme.primary,
+                modifier = Modifier
+                    .clickable(enabled = !state.loadingApps) { onRefresh() }
+                    .padding(start = 12.dp),
             )
         }
 
@@ -175,9 +228,15 @@ fun AppsScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(filtered, key = { "${it.pkg}:${it.userId}" }) { app ->
-                    AppRow(app, state.policy.apps[app.uid], statsByUid[app.uid]) {
-                        onOpen(app)
+                items(filtered, key = { it.uid }) { group ->
+                    AppGroupRow(
+                        group = group,
+                        policy = state.policy.apps[group.uid],
+                        stat = statsByUid[group.uid],
+                        query = query,
+                        blockStatsOn = state.policy.blockStatsEnabled,
+                    ) {
+                        onOpen(group.uid, if (group.shared) null else group.primary.pkg)
                     }
                 }
             }
@@ -189,54 +248,100 @@ private fun blockedOf(stat: AppStat?): Long =
     (stat?.wakeLocks ?: 0) + (stat?.alarms ?: 0) + (stat?.permissions ?: 0) + (stat?.appOps ?: 0)
 
 @Composable
-private fun AppRow(
-    app: AppEntry,
+private fun AppGroupRow(
+    group: AppGroup,
     policy: AppPolicy?,
     stat: AppStat?,
+    query: String,
+    blockStatsOn: Boolean,
     onClick: () -> Unit,
 ) {
     val deniedPermissions = policy?.activePermissions?.count {
         it.value == State.DENY || it.value == State.IGNORE
     } ?: 0
     val deniedOps = policy?.activeAppOps?.count { it.value == State.DENY } ?: 0
-    val blocked = blockedOf(stat)
+    val blocked = if (blockStatsOn) blockedOf(stat) else 0L
     val wakes = stat?.wakes ?: 0L
     val held = stat?.heldMs ?: 0L
 
+    val matched = if (query.isBlank()) {
+        emptyList()
+    } else {
+        group.members.filter {
+            it.label.contains(query, ignoreCase = true) ||
+                it.pkg.contains(query, ignoreCase = true)
+        }
+    }
+    val title = when {
+        !group.shared -> group.primary.label
+        group.system || group.uid in 0 until 10_000 -> "UID ${group.uid} · 系统服务合集"
+        else -> "UID ${group.uid} · 共享应用合集"
+    }
+    val systemColor = if (group.uid in 0 until 10_000) Color(0xFFD9534F)
+    else MiuixTheme.colorScheme.onBackgroundVariant
+
     Card(onClick = onClick, insideMargin = PaddingValues(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            AppAvatar(app.label, app.pkg)
+            if (group.shared) {
+                CollectionAvatar(group.members.size)
+            } else {
+                AppAvatar(group.primary.label, group.primary.pkg)
+            }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        app.label,
+                        title,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (app.system) {
+                    if (group.shared) {
                         Spacer(Modifier.width(6.dp))
-                        Badge(
-                            "系统",
-                            if (app.uid in 0 until 10_000) Color(0xFFD9534F)
-                            else MiuixTheme.colorScheme.onBackgroundVariant,
-                        )
+                        Badge("合集")
                     }
-                    if (app.dual) {
+                    if (group.system) {
+                        Spacer(Modifier.width(6.dp))
+                        Badge("系统", systemColor)
+                    }
+                    if (!group.shared && group.primary.dual) {
                         Spacer(Modifier.width(6.dp))
                         Badge("分身")
                     }
                 }
                 Text(
-                    app.pkg,
+                    if (group.shared && matched.isNotEmpty()) {
+                        "命中：${matched.first().label} · ${matched.first().pkg}"
+                    } else {
+                        group.primary.pkg
+                    },
                     fontSize = 11.sp,
                     color = MiuixTheme.colorScheme.onBackgroundVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (group.shared) {
+                    Text(
+                        if (matched.size > 1) {
+                            "合集共 ${group.members.size} 个应用，另有 ${matched.size - 1} 个命中"
+                        } else {
+                            "包含 ${group.members.size} 个共享 UID 的应用"
+                        },
+                        fontSize = 10.sp,
+                        color = MiuixTheme.colorScheme.onBackgroundVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        "唤醒锁 / 定时器按 UID 统一控制，修改会影响全部成员",
+                        fontSize = 10.sp,
+                        color = Color(0xFFB06A00),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 if (policy?.isConfigured == true) {
                     Spacer(Modifier.height(4.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -257,7 +362,11 @@ private fun AppRow(
                     else MiuixTheme.colorScheme.onBackgroundVariant,
                 )
                 Text(
-                    if (wakes > 0) "次唤醒 · 持锁 ${formatDuration(held)}" else "未采集到唤醒",
+                    when {
+                        wakes > 0 -> "次唤醒 · 持锁 ${formatDuration(held)}"
+                        blocked > 0 -> "已拦截 ${formatCount(blocked)} 次 · 系统未记录"
+                        else -> "未采集到唤醒"
+                    },
                     fontSize = 10.sp,
                     color = MiuixTheme.colorScheme.onBackgroundVariant,
                 )

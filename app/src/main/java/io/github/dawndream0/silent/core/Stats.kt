@@ -3,26 +3,30 @@ package io.github.dawndream0.silent.core
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** One observed wake lock tag / alarm group with its counters. */
+/** One wake lock tag / alarm group with system counts and module-side block counters. */
 data class ItemStat(
     val name: String,
+    /** Successful acquisitions reported by BatteryStats (or 0 for a block-only tag). */
     val count: Long = 0,
+    /** Acquisitions rejected by the module. */
     val blocked: Long = 0,
-    /** Accumulated time this tag actually held a wake lock, in milliseconds. */
+    /** Accumulated held time reported by BatteryStats, in milliseconds. */
     val heldMs: Long = 0,
 )
 
 data class AppStat(
     val uid: Int,
     val pkg: String = "",
+    /** Module-side rejected acquire count. */
     val wakeLocks: Long = 0,
-    /** Every observed acquire, including the ones that were blocked. */
+    /** Successful acquisitions from BatteryStats (blocked acquires never reach PMS). */
     val wakes: Long = 0,
-    /** Accumulated held time of the wake locks that were allowed through. */
+    /** Held time from BatteryStats, in milliseconds. */
     val heldMs: Long = 0,
     val alarms: Long = 0,
     val permissions: Long = 0,
     val appOps: Long = 0,
+    /** Last module-side block time; system stats have no per-tag timestamp. */
     val lastAt: Long = 0,
     val wakeLockTags: List<ItemStat> = emptyList(),
     val alarmTags: List<ItemStat> = emptyList(),
@@ -60,8 +64,8 @@ data class AppInstance(
 }
 
 /**
- * Snapshot published by system_server into [Keys.SETTINGS_STATS] and read by the UI.
- * Kept deliberately small: the whole document is rewritten at most every few seconds.
+ * Snapshot published by system_server through the app's private provider and read by the UI.
+ * Published on an explicit UI request, not on a periodic timer.
  */
 data class StatsSnapshot(
     val timestamp: Long = 0,

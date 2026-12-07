@@ -60,13 +60,12 @@ internal object WakeLockHook {
                         val pkgArg = if (pkgIndex >= 0) args.getOrNull(pkgIndex) as? String else null
 
                         val verdict = try {
-                            decide(repo, stats, uid, pkgArg, tag, token)
+                            decide(repo, stats, uid, pkgArg, tag)
                         } catch (_: Throwable) {
                             null
                         }
 
                         if (token != null && verdict != null) {
-                            stats.forgetHold(token)
                             if (blocked.size > MAX_TRACKED) blocked.clear()
                             blocked[token] = Record(verdict, tag, SystemClock.elapsedRealtime())
                             null
@@ -96,8 +95,6 @@ internal object WakeLockHook {
                     .setId("silent.wl.release.${method.parameterCount}")
                     .intercept { chain ->
                         val token = chain.args.getOrNull(0) as? IBinder
-                        // Count the real held time before the lock disappears from PMS.
-                        stats.onWakeLockReleased(token)
                         if (token != null && blocked.remove(token) != null) {
                             null
                         } else {
@@ -130,8 +127,11 @@ internal object WakeLockHook {
     }
 
     /**
-     * Records the observation and decides whether this acquire must be dropped.
+     * Decides whether this acquire must be dropped.
      * Returns the uid the block is attributed to, or null to pass through.
+     *
+     * Successful acquisitions are intentionally not observed here: BatteryStats already records
+     * them, so the hot path only does the policy lookup and, on a real block, one counter update.
      */
     private fun decide(
         repo: PolicyRepository,
@@ -139,17 +139,10 @@ internal object WakeLockHook {
         uid: Int?,
         pkg: String?,
         tag: String,
-        token: IBinder?,
     ): Int? {
         if (uid == null || tag.isEmpty()) return null
-
-        // System UIDs are observed as well. PolicyRepository only allows per-tag blocking for
-        // them, so a system lock is never dropped by a blanket "block all" switch.
-        stats.observeWakeLock(uid, tag, token)
         if (repo.shouldBlockWakeLock(uid, tag)) {
-            // The caller records the dropped token but did not count the rejection; without this
-            // every normal WakeLock block stayed invisible in the dashboard.
-            stats.onWakeLockBlocked(uid, tag)
+            stats.onWakeLockBlocked(uid, tag, pkg)
             return uid
         }
         return null

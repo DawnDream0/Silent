@@ -26,9 +26,33 @@ class PolicyStore(private val prefs: SharedPreferences) {
         putBoolean(Keys.GLOBAL_STATS, enabled)
     }
 
+    /** Test-only recording of module-side blocks; off means the hook path only returns verdicts. */
+    fun setBlockStatsEnabled(enabled: Boolean) = update {
+        putBoolean(Keys.GLOBAL_BLOCK_STATS, enabled)
+    }
+
     /** Asks system_server to clear counters; the timestamp is the idempotence token. */
     fun resetStats() = update {
         putLong(Keys.STATS_RESET, System.currentTimeMillis())
+    }
+
+    /**
+     * Requests one stats snapshot / one dual-app inventory scan. These tokens deliberately do
+     * not bump [Keys.REV]: they are read requests, not policy changes, and must not trigger a
+     * full policy reconciliation.
+     */
+    fun requestStats(): Long = request(Keys.STATS_REQUEST)
+
+    fun requestApps(): Long = request(Keys.APPS_REQUEST)
+
+    private fun request(key: String): Long {
+        val at = System.currentTimeMillis()
+        return try {
+            prefs.edit().putLong(key, at).commit()
+            at
+        } catch (_: Throwable) {
+            at
+        }
     }
 
     fun setWakeLock(uid: Int, pkg: String, blocked: Boolean) = update {
@@ -37,10 +61,14 @@ class PolicyStore(private val prefs: SharedPreferences) {
     }
 
     /** [blocked] false removes the key so the preference file does not grow forever. */
-    fun setWakeLockTag(uid: Int, pkg: String, tag: String, blocked: Boolean) = update {
-        touch(uid, pkg)
-        val key = Keys.wakeLockTag(uid, tag)
-        if (blocked) putBoolean(key, true) else remove(key)
+    fun setWakeLockTag(uid: Int, pkg: String, tag: String, blocked: Boolean): Boolean {
+        if (blocked && SystemRisk.isAlwaysProtectedWakeLock(tag)) return false
+        if (blocked && uid < 10_000 && SystemRisk.isCriticalWakeLock(tag)) return false
+        return update {
+            touch(uid, pkg)
+            val key = Keys.wakeLockTag(uid, tag)
+            if (blocked) putBoolean(key, true) else remove(key)
+        }
     }
 
     fun setAlarm(uid: Int, pkg: String, blocked: Boolean) = update {
@@ -48,10 +76,13 @@ class PolicyStore(private val prefs: SharedPreferences) {
         putBoolean(Keys.alarm(uid), blocked)
     }
 
-    fun setAlarmTag(uid: Int, pkg: String, key: String, blocked: Boolean) = update {
-        touch(uid, pkg)
-        val prefKey = Keys.alarmTag(uid, key)
-        if (blocked) putBoolean(prefKey, true) else remove(prefKey)
+    fun setAlarmTag(uid: Int, pkg: String, key: String, blocked: Boolean): Boolean {
+        if (blocked && uid < 10_000 && SystemRisk.isCriticalAlarmKey(key)) return false
+        return update {
+            touch(uid, pkg)
+            val prefKey = Keys.alarmTag(uid, key)
+            if (blocked) putBoolean(prefKey, true) else remove(prefKey)
+        }
     }
 
     fun setPermission(uid: Int, pkg: String, permission: String, state: Int) = update {

@@ -9,6 +9,7 @@ import io.github.dawndream0.silent.core.Keys
 import io.github.dawndream0.silent.core.PolicyParser
 import io.github.dawndream0.silent.core.PolicySnapshot
 import io.github.dawndream0.silent.core.State
+import io.github.dawndream0.silent.core.SystemRisk
 import io.github.libxposed.api.XposedInterface
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -26,6 +27,7 @@ internal class PolicyRepository(
     private val xp: XposedInterface,
     initialContext: Context?,
     private val stats: StatsReporter,
+    private val inventory: AppInventory,
 ) {
     @Volatile
     private var context: Context? = initialContext
@@ -51,6 +53,7 @@ internal class PolicyRepository(
     private val appOps = AppOpsBridge { ctx() }
     private var prefs: SharedPreferences? = null
     private var loadedOnce = false
+    @Volatile
     private var lastStatsResetAt = 0L
 
     /**
@@ -58,21 +61,68 @@ internal class PolicyRepository(
      * lambda would be collected and configuration changes would silently stop arriving.
      */
     private val prefListener =
-        SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> scheduleReload() }
+        SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            when (key) {
+                // Explicit, low-cost wake-ups requested by the UI. They do not bump the policy
+                // revision, so they must not trigger a full policy reload.
+                Keys.STATS_REQUEST -> stats.publishNow(request = requestToken(Keys.STATS_REQUEST))
+                Keys.APPS_REQUEST -> inventory.refresh()
+                // Reset is a one-shot action; apply it immediately instead of waiting for the
+                // policy worker, otherwise a busy reconcile can keep old counters visible.
+                Keys.STATS_RESET -> {
+                    // Do not use the wall-clock fallback here: a synthetic token could be newer
+                    // than the real reset timestamp and make the following reload skip the reset.
+                    applyStatsReset(storedToken(Keys.STATS_RESET))
+                    scheduleReload()
+                }
+                else -> scheduleReload()
+            }
+        }
 
     /** Lazily probed accessors for [android.os.WorkSource]. */
     @Volatile
     private var contextReady = false
+
+    @Volatile
+    private var listenerReady = false
+
+    private var prefsRetryScheduled = false
+
+    private var prefsAttempts = 0
+
+    private var contextAttempts = 0
 
     private val ignoreHistory = ConcurrentHashMap<Int, MutableSet<String>>()
 
     private val uidPkgCache = ConcurrentHashMap<Int, String>()
 
     private val worker: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
-        Thread(r, "SilentPolicy").apply { isDaemon = true }
+        Thread(r, "SilentPolicy").apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY
+        }
     }
 
     fun start() {
+        val bound = bindPreferences()
+        if (!bound) schedulePrefsRetry()
+
+        // The listener is the primary event source. Only when it is unavailable do we keep a
+        // low-frequency revision check as a fallback; the old 2-second poll is gone.
+        if (!listenerReady) {
+            worker.scheduleWithFixedDelay({ pollRevision() }, 60, 60, TimeUnit.SECONDS)
+        }
+        // PackageManager may not be ready during early boot. Retry only until it is; after that
+        // there is no context timer left running.
+        worker.schedule({ ensureContext() }, 3, TimeUnit.SECONDS)
+        // Late package/AppOps reconciliation once the system has settled. Policy changes trigger
+        // their own reconcile through the listener, so these are one-shot only.
+        worker.schedule({ reconcile(current) }, 15, TimeUnit.SECONDS)
+        worker.schedule({ reconcile(current) }, 90, TimeUnit.SECONDS)
+    }
+
+    /** Binds remote preferences and registers the change listener. Returns false when not ready. */
+    private fun bindPreferences(): Boolean {
         val p = try {
             xp.getRemotePreferences(Keys.GROUP)
         } catch (t: Throwable) {
@@ -82,21 +132,32 @@ internal class PolicyRepository(
         prefs = p
         if (p == null) {
             Diagnostics.hook("RemotePreferences", false, "not bound yet, will retry")
-        } else {
-            Diagnostics.hook("RemotePreferences", true, "group=${Keys.GROUP}")
-            try {
-                p.registerOnSharedPreferenceChangeListener(prefListener)
-            } catch (t: Throwable) {
-                xp.log(Log.WARN, TAG, "preference listener unavailable, falling back to polling", t)
-            }
-            worker.execute { reloadNow(apply = false) }
+            return false
         }
+        prefsAttempts = 0
+        Diagnostics.hook("RemotePreferences", true, "group=${Keys.GROUP}")
+        listenerReady = try {
+            p.registerOnSharedPreferenceChangeListener(prefListener)
+            true
+        } catch (t: Throwable) {
+            xp.log(Log.WARN, TAG, "preference listener unavailable, falling back to polling", t)
+            false
+        }
+        worker.execute { reloadNow(apply = false) }
+        return true
+    }
 
-        worker.scheduleWithFixedDelay({ ensureContext() }, 3, 3, TimeUnit.SECONDS)
-        worker.schedule({ reconcile(current) }, 15, TimeUnit.SECONDS)
-        worker.schedule({ reconcile(current) }, 90, TimeUnit.SECONDS)
-        worker.scheduleWithFixedDelay({ pollRevision() }, 2, 2, TimeUnit.SECONDS)
-        worker.scheduleWithFixedDelay({ reconcile(current) }, 30, 30, TimeUnit.MINUTES)
+    /** Short retry only until LSPosed exposes the remote preference group. */
+    private fun schedulePrefsRetry() {
+        if (prefsRetryScheduled || worker.isShutdown || prefsAttempts >= 8) return
+        prefsRetryScheduled = true
+        prefsAttempts++
+        worker.schedule({
+            prefsRetryScheduled = false
+            if (!worker.isShutdown && prefs == null && !bindPreferences()) {
+                schedulePrefsRetry()
+            }
+        }, 3, TimeUnit.SECONDS)
     }
 
     /**
@@ -121,10 +182,27 @@ internal class PolicyRepository(
         prefs = null
         loadedOnce = false
         contextReady = false
+        listenerReady = false
+        prefsRetryScheduled = false
+        prefsAttempts = 0
+        contextAttempts = 0
     }
 
     private fun scheduleReload() {
         worker.schedule({ reloadNow() }, 300, TimeUnit.MILLISECONDS)
+    }
+
+    private fun storedToken(key: String): Long = try {
+        prefs?.getLong(key, 0L) ?: 0L
+    } catch (_: Throwable) {
+        0L
+    }
+
+    private fun requestToken(key: String): Long {
+        val stored = storedToken(key)
+        // The listener can theoretically race the in-memory map update. A wall-clock fallback is
+        // still monotonic for the few-hundred-millisecond window between two UI requests.
+        return if (stored > 0L) stored else System.currentTimeMillis()
     }
 
     private fun pollRevision() {
@@ -163,15 +241,22 @@ internal class PolicyRepository(
         val snapshot = PolicyParser.parse(values)
         if (loadedOnce && snapshot.rev == current.rev &&
             snapshot.enabled == current.enabled &&
-            snapshot.permissionEnforce == current.permissionEnforce
+            snapshot.permissionEnforce == current.permissionEnforce &&
+            snapshot.blockStatsEnabled == current.blockStatsEnabled &&
+            snapshot.statsResetAt == current.statsResetAt
         ) {
             return
         }
         loadedOnce = true
+        val previous = current
         current = snapshot
+        // Turning the test recorder off must also drop stale block counts; otherwise the config
+        // page would keep showing numbers that are no longer being maintained.
+        if (previous.blockStatsEnabled && !snapshot.blockStatsEnabled) {
+            stats.clearBlocks()
+        }
         if (snapshot.statsResetAt != lastStatsResetAt) {
-            lastStatsResetAt = snapshot.statsResetAt
-            stats.reset()
+            applyStatsReset(snapshot.statsResetAt)
         }
         rebuildMaps(snapshot)
         Diagnostics.hook(
@@ -180,6 +265,24 @@ internal class PolicyRepository(
             "instances=${snapshot.apps.size} configured=${snapshot.configuredAppCount} rev=${snapshot.rev}",
         )
         if (apply) reconcile(snapshot)
+    }
+
+    /**
+     * Applies a reset token exactly once. The pref listener and the policy reload can both observe
+     * the same timestamp; without this guard reset() would capture a second baseline and hide data
+     * that arrived between the two calls.
+     */
+    private fun applyStatsReset(token: Long): Boolean {
+        if (token <= 0L) return false
+        var fresh = false
+        synchronized(this) {
+            if (token > lastStatsResetAt) {
+                lastStatsResetAt = token
+                fresh = true
+            }
+        }
+        if (fresh) stats.reset()
+        return fresh
     }
 
     private fun rebuildMaps(snapshot: PolicySnapshot) {
@@ -193,7 +296,9 @@ internal class PolicyRepository(
             // Permissions and AppOps stay closed for system UIDs: they are shared by core
             // services, so changing them could destabilise the whole system. Wake locks and
             // alarms are still matched per tag by the hooks below.
-            if (!systemUid && policy.activePermissions.isNotEmpty()) {
+            if (snapshot.enabled && snapshot.permissionEnforce &&
+                !systemUid && policy.activePermissions.isNotEmpty()
+            ) {
                 states[uid] = policy.activePermissions
             }
             // PackageManager may not be ready yet. Keep the permission map anyway: permission
@@ -209,8 +314,12 @@ internal class PolicyRepository(
         stats.hookMaps(packages)
         Diagnostics.hook(
             "PermissionMap",
-            true,
-            "states=${states.size} packages=${packages.size} pm=${pm != null}",
+            snapshot.enabled,
+            if (snapshot.enabled) {
+                "states=${states.size} packages=${packages.size} pm=${pm != null}"
+            } else {
+                "Silent disabled: permission map cleared, all checks pass through"
+            },
         )
         if (pm != null) {
             Diagnostics.hook("PolicyContext", true, "PackageManager 就绪，权限对账已可用")
@@ -243,10 +352,12 @@ internal class PolicyRepository(
 
     fun shouldBlockWakeLock(uid: Int, tag: String): Boolean {
         val app = policyForUid(uid) ?: return false
+        if (SystemRisk.isAlwaysProtectedWakeLock(tag)) return false
         // Never let a blanket switch take down every lock of a shared system UID. Individual
         // tags are still allowed, and the UI marks them with the 【系统】 prefix.
         if (uid < FirstApp.Uid) {
-            return tag.isNotEmpty() && tag in app.wakeLockTags
+            if (tag.isEmpty() || SystemRisk.isCriticalWakeLock(tag)) return false
+            return tag in app.wakeLockTags
         }
         return app.wakeLockBlocked || (tag.isNotEmpty() && tag in app.wakeLockTags)
     }
@@ -254,12 +365,14 @@ internal class PolicyRepository(
     fun shouldBlockAlarm(uid: Int, key: String): Boolean {
         val app = policyForUid(uid) ?: return false
         if (uid < FirstApp.Uid) {
-            return key.isNotEmpty() && key in app.alarmTags
+            if (key.isEmpty() || SystemRisk.isCriticalAlarmKey(key)) return false
+            return key in app.alarmTags
         }
         return app.alarmBlocked || (key.isNotEmpty() && key in app.alarmTags)
     }
 
-    fun packageNameOf(uid: Int): String = packageByUid[uid] ?: stats.packageOf(uid)
+    /** Hot-path safe: only the in-memory policy map, never PackageManager. */
+    fun packageNameOf(uid: Int): String = packageByUid[uid] ?: ""
 
     /** A permission check that must be answered by the module instead of the system. */
     data class PermissionHit(val uid: Int, val permission: String, val state: Int)
@@ -272,6 +385,9 @@ internal class PolicyRepository(
      * AppOps 单独兜底，避免在 HyperOS 上变成事实放行。ALLOW 返回授予，DEFAULT 放行给系统。
      */
     fun matchPermission(args: List<Any?>): PermissionHit? {
+        // Master switch is authoritative. Without this check the old statesByUid map made
+        // permission denial survive after the user turned Silent off.
+        if (!current.enabled || !current.permissionEnforce) return null
         val states = statesByUid
         if (states.isEmpty()) return null
 
@@ -311,9 +427,19 @@ internal class PolicyRepository(
     // ---------------------------------------------------------------------------------------
 
     private fun ensureContext() {
-        if (contextReady) return
-        val c = ctx() ?: return
-        if (c.packageManager == null) return
+        if (contextReady || worker.isShutdown) return
+        val c = ctx()
+        if (c == null || c.packageManager == null) {
+            // Retry only until PackageManager exists, with a hard cap so a broken boot cannot
+            // leave a timer running forever.
+            contextAttempts++
+            if (contextAttempts <= 8) {
+                runCatching {
+                    worker.schedule({ ensureContext() }, 15, TimeUnit.SECONDS)
+                }
+            }
+            return
+        }
         contextReady = true
         Diagnostics.hook("PolicyContext", true, "PackageManager 就绪，权限对账已可用")
         rebuildMaps(current)

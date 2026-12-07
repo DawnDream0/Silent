@@ -94,14 +94,14 @@ internal object AlarmHook {
                         val alarm = chain.args.getOrNull(0)
                         val uid = uidOf(alarm)
                         val key = keyOf(alarm)
-                        if (uid != null) stats.observeAlarm(uid, key)
+                        if (uid != null) stats.observeAlarmTag(uid, key)
                         val blockedNow = try {
                             uid != null && repo.shouldBlockAlarm(uid, key)
                         } catch (_: Throwable) {
                             false
                         }
                         if (blockedNow && uid != null) {
-                            stats.onAlarmBlocked(uid, key)
+                            stats.onAlarmBlocked(uid, key, packageOf(alarm))
                             null
                         } else {
                             chain.proceed()
@@ -145,7 +145,7 @@ internal object AlarmHook {
                                 val alarm = iterator.next()
                                 val uid = uidOf(alarm) ?: continue
                                 val key = keyOf(alarm)
-                                stats.observeAlarm(uid, key)
+                                stats.observeAlarmTag(uid, key)
                                 val blockedNow = try {
                                     repo.shouldBlockAlarm(uid, key)
                                 } catch (_: Throwable) {
@@ -153,7 +153,7 @@ internal object AlarmHook {
                                 }
                                 if (blockedNow) {
                                     iterator.remove()
-                                    stats.onAlarmBlocked(uid, key)
+                                    stats.onAlarmBlocked(uid, key, packageOf(alarm))
                                 }
                             }
                         }
@@ -191,13 +191,14 @@ internal object AlarmHook {
                     val alarm = chain.args.getOrNull(0)
                     val uid = uidOf(alarm)
                     val key = keyOf(alarm)
+                    if (uid != null) stats.observeAlarmTag(uid, key)
                     val blockedNow = try {
                         uid != null && repo.shouldBlockAlarm(uid, key)
                     } catch (_: Throwable) {
                         false
                     }
                     if (blockedNow && uid != null) {
-                        stats.onAlarmBlocked(uid, key)
+                        stats.onAlarmBlocked(uid, key, packageOf(alarm))
                         null
                     } else {
                         chain.proceed()

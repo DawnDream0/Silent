@@ -96,7 +96,7 @@ fun HomeScreen(state: UiState, onOpenHooks: () -> Unit) {
                     else -> "等待连接"
                 },
             )
-            InfoLine("统计心跳", heartbeatText(state.heartbeat))
+            InfoLine("上次统计刷新", snapshotText(state.heartbeat))
         }
 
         SectionTitle("设备信息")
@@ -299,12 +299,12 @@ private fun hookSummary(hooks: List<HookStatus>, level: HookLevel): String =
         else -> "${hooks.count { it.ok }} / ${hooks.size} 项通过 · ${hookLevelTitle(level, hooks)}"
     }
 
-private fun heartbeatText(heartbeat: Long): String {
-    if (heartbeat <= 0) return "尚未上报"
+private fun snapshotText(heartbeat: Long): String {
+    if (heartbeat <= 0) return "尚未刷新"
     val age = ((System.currentTimeMillis() - heartbeat) / 1000).coerceAtLeast(0)
     return when {
-        age <= 30 -> "在线 · ${age} 秒前上报"
-        age < 3_600 -> "离线 · ${age / 60} 分钟前上报"
-        else -> "离线 · ${age / 3_600} 小时前上报"
+        age <= 30 -> "刚刚刷新"
+        age < 3_600 -> "${age / 60} 分钟前刷新"
+        else -> "${age / 3_600} 小时前刷新"
     }
 }

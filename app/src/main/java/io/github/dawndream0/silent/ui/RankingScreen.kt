@@ -46,13 +46,17 @@ fun RankingScreen(state: UiState) {
             compareByDescending<AppStat> { it.wakes }
                 .thenByDescending { it.lastAt },
         )
-    val blockRanked = apps
-        .filter { blockedOf(it) > 0 }
-        .sortedWith(
-            compareByDescending<AppStat> { blockedOf(it) }
-                .thenByDescending { it.wakes }
-                .thenByDescending { it.lastAt },
-        )
+    val blockRanked = if (state.policy.blockStatsEnabled) {
+        apps
+            .filter { blockedOf(it) > 0 }
+            .sortedWith(
+                compareByDescending<AppStat> { blockedOf(it) }
+                    .thenByDescending { it.wakes }
+                    .thenByDescending { it.lastAt },
+            )
+    } else {
+        emptyList()
+    }
     val ranked = if (mode == 0) wakeRanked else blockRanked
     val max = (ranked.maxOfOrNull { metricOf(it, mode) } ?: 0L).coerceAtLeast(1L)
 
@@ -89,6 +93,8 @@ fun RankingScreen(state: UiState) {
                     Text(
                         if (mode == 0) {
                             "模块正在等待应用申请唤醒锁。"
+                        } else if (!state.policy.blockStatsEnabled) {
+                            "「拦截记录（测试用）」当前关闭；开启后重现一次，才能看到模块侧拦截排行。"
                         } else {
                             "在「应用」里给某个应用打开唤醒锁、定时器或权限拦截后，这里才会出现它。"
                         },

@@ -3,22 +3,20 @@ package io.github.dawndream0.silent.xposed
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
-import android.provider.Settings
-import android.util.Log
-import io.github.dawndream0.silent.core.Keys
 import io.github.libxposed.api.XposedInterface
 import org.json.JSONArray
 import org.json.JSONObject
 import java.lang.reflect.Method
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
-import java.util.concurrent.TimeUnit
 
 /**
  * Publishes the installed instances of *other* users (应用分身 / dual apps) so the UI can list and
  * configure them. The main user is enumerated by the app itself, this only covers the rest.
  *
  * Runs in system_server, which is allowed to query packages per user; a normal app is not.
+ * The scan is request-driven: the app writes [Keys.APPS_REQUEST] when the user taps refresh or
+ * opens the list, so there is no 60-second full package scan in the background.
  */
 internal class AppInventory(
     private val xp: XposedInterface,
@@ -26,21 +24,37 @@ internal class AppInventory(
 ) {
     private var publishes = 0
 
+    @Volatile
+    private var refreshing = false
+
     private val worker: ScheduledExecutorService =
         Executors.newSingleThreadScheduledExecutor { r ->
-            Thread(r, "SilentInventory").apply { isDaemon = true }
+            Thread(r, "SilentInventory").apply {
+                isDaemon = true
+                priority = Thread.MIN_PRIORITY
+            }
         }
 
     fun shutdown() {
         worker.shutdownNow()
     }
 
-    fun start() {
-        worker.schedule({ runCatching { publish() } }, 20, TimeUnit.SECONDS)
-        worker.scheduleWithFixedDelay(
-            { runCatching { publish() } },
-            60, 60, TimeUnit.SECONDS,
-        )
+    /** No periodic task is started; kept for the common component lifecycle. */
+    fun start() = Unit
+
+    /** Queues one full scan. Multiple requests while a scan is running collapse into one. */
+    fun refresh() {
+        if (refreshing) return
+        refreshing = true
+        worker.execute {
+            try {
+                publish()
+            } catch (t: Throwable) {
+                Diagnostics.hook("AppInventory", false, "scan: ${t.message}")
+            } finally {
+                refreshing = false
+            }
+        }
     }
 
     private fun publish() {
@@ -105,16 +119,14 @@ internal class AppInventory(
         }
 
         try {
-            Settings.Global.putString(ctx.contentResolver, Keys.SETTINGS_APPS, array.toString())
+            val appsJson = jsonWithin(array, MAX_GLOBAL_JSON_CHARS)
+            val permsJson = jsonWithin(perms, MAX_GLOBAL_JSON_CHARS)
+            if (!PrivateBridge.publishInventory(ctx, appsJson, permsJson)) {
+                Diagnostics.hook("AppInventory", false, "private publish rejected")
+                return
+            }
         } catch (t: Throwable) {
-            Diagnostics.hook("AppInventory", false, "apps: ${t.message}")
-            return
-        }
-        try {
-            Settings.Global.putString(ctx.contentResolver, Keys.SETTINGS_PERMS, perms.toString())
-        } catch (t: Throwable) {
-            // The instance list above already landed; permissions can retry next minute.
-            Diagnostics.hook("AppPermissions", false, "perms: ${t.message}")
+            Diagnostics.hook("AppInventory", false, "private publish: ${t.message}")
             return
         }
         Diagnostics.hook(
@@ -204,6 +216,32 @@ internal class AppInventory(
     }
 
     private val dangerous = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    /** Keeps a Binder-backed private-provider value below its per-call budget. */
+    private fun jsonWithin(array: JSONArray, maxChars: Int): String {
+        var current = array
+        while (true) {
+            val text = current.toString()
+            if (text.length <= maxChars) return text
+            if (current.length() == 0) return text
+            val next = JSONArray()
+            val keep = current.length() / 2
+            for (i in 0 until keep) next.put(current.get(i))
+            current = next
+        }
+    }
+
+    private fun jsonWithin(obj: JSONObject, maxChars: Int): String {
+        var keys = obj.keys().asSequence().toList()
+        while (true) {
+            val current = JSONObject()
+            for (key in keys) current.put(key, obj.get(key))
+            val text = current.toString()
+            if (text.length <= maxChars) return text
+            if (keys.isEmpty()) return text
+            keys = keys.take(keys.size / 2)
+        }
+    }
 
     private fun appJson(
         pm: android.content.pm.PackageManager,
@@ -343,6 +381,7 @@ internal class AppInventory(
         private const val MAX_PERM_APPS = 120
         private const val MAX_PERMS_PER_APP = 16
         private const val MAX_PROBES = 400
+        private const val MAX_GLOBAL_JSON_CHARS = 48_000
         private const val GET_PERMISSIONS = 0x1000L
     }
 }

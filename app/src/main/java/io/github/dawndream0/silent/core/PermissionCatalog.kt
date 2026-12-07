@@ -4,6 +4,21 @@ import android.content.pm.PackageManager
 import android.content.pm.PermissionInfo
 
 /**
+ * Normal permissions that are nevertheless enforced at a service entry point. Denying them can
+ * make an app receive SecurityException instead of silently losing a capability.
+ */
+private val RUNTIME_ENFORCED_NORMAL = setOf(
+    "android.permission.WAKE_LOCK",
+    "android.permission.FOREGROUND_SERVICE",
+    "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+    "android.permission.FOREGROUND_SERVICE_LOCATION",
+    "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+    "android.permission.FOREGROUND_SERVICE_CAMERA",
+    "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+    "android.permission.FOREGROUND_SERVICE_PHONE_CALL",
+)
+
+/**
  * Permission that an app actually declared in its manifest.
  *
  * The list is built at runtime from `PackageInfo.requestedPermissions`, so nothing is lost to a
@@ -20,8 +35,14 @@ data class PermissionEntry(
     val dangerous: Boolean get() = protection == 1
     val signature: Boolean get() = protection == 2 || protection == 3
 
+    /** Normal permission checked by a concrete service instead of the install-time grant table. */
+    val runtimeEnforced: Boolean
+        get() = permission in RUNTIME_ENFORCED_NORMAL ||
+            permission.startsWith("android.permission.FOREGROUND_SERVICE_")
+
     val kindText: String
         get() = when {
+            runtimeEnforced -> "普通权限 · 服务入口会运行时校验"
             dangerous -> "危险权限 · 模块层可允许/拒绝/忽略"
             signature -> "签名/特权权限 · 模块层可拦截"
             protection == 0 -> "普通权限 · 安装时授予"

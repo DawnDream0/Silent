@@ -20,8 +20,8 @@ android {
         applicationId = "io.github.dawndream0.silent"
         minSdk = 37
         targetSdk = 37
-        versionCode = 502
-        versionName = "0.5.2"
+        versionCode = 503
+        versionName = "0.5.3"
 
         ndk {
             // The module targets the Xiaomi 15s Pro (arm64-v8a); shipping the other three

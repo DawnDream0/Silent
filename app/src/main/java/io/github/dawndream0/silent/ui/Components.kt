@@ -20,10 +20,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,6 +40,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -46,6 +50,7 @@ import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.TabRow
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.util.Locale
 
@@ -97,6 +102,98 @@ fun StatusCard(text: String, ok: Boolean) {
             color = if (ok) MiuixTheme.colorScheme.onPrimaryContainer
             else MiuixTheme.colorScheme.onSurface,
         )
+    }
+}
+
+/** A deliberately loud warning card for operations that can destabilise system_server. */
+@Composable
+fun DangerNotice(title: String, text: String) {
+    Card(insideMargin = PaddingValues(14.dp)) {
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Badge("高风险", Color(0xFFD9534F))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    title,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFFD9534F),
+                )
+            }
+            Spacer(Modifier.height(7.dp))
+            Text(
+                text,
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+                color = MiuixTheme.colorScheme.onBackgroundVariant,
+            )
+        }
+    }
+}
+
+/**
+ * Second confirmation for a system wake lock / alarm tag. The switch is not applied until the
+ * user explicitly presses the destructive action.
+ */
+@Composable
+fun DangerConfirmDialog(
+    title: String,
+    message: String,
+    confirmText: String = "仍然拦截",
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp)
+                .heightIn(max = 560.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("危险操作确认", fontSize = 11.sp, color = Color(0xFFD9534F))
+                        Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Badge("系统 UID", Color(0xFFD9534F))
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    message,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    color = MiuixTheme.colorScheme.onBackgroundVariant,
+                )
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        text = "取消",
+                        onClick = onDismiss,
+                        minWidth = 0.dp,
+                        insideMargin = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(
+                        text = confirmText,
+                        onClick = onConfirm,
+                        minWidth = 0.dp,
+                        insideMargin = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -239,6 +336,31 @@ fun AppAvatar(label: String, pkg: String, size: Dp = 42.dp) {
                 color = Color.White,
                 fontSize = (size.value * 0.4f).sp,
                 fontWeight = FontWeight.Medium,
+            )
+        }
+    }
+}
+
+@Composable
+fun CollectionAvatar(count: Int, size: Dp = 42.dp) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(size * 0.24f))
+            .background(MiuixTheme.colorScheme.primaryContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = if (count > 99) "99+" else count.toString(),
+                color = MiuixTheme.colorScheme.onPrimaryContainer,
+                fontSize = (size.value * 0.30f).sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = "合集",
+                color = MiuixTheme.colorScheme.onPrimaryContainer,
+                fontSize = (size.value * 0.17f).sp,
             )
         }
     }
